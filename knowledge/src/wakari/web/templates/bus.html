@@ -1,0 +1,111 @@
+{% extends "base.html" %}
+{% from "_busrow.html" import busrow %}
+{% block title %}Event bus · {{ site_title }}{% endblock %}
+{% block content %}
+<h1>Event bus</h1>
+<p class="meta">Read-only view of the CloudEvents flowing through NATS JetStream and what the knowledge core did with them.</p>
+
+<section class="tiles">
+  <div class="tile"><div class="label">Last minute</div><div class="value">{{ fmt_num(stats.last_minute) }}</div><div class="meta">events received</div></div>
+  <div class="tile"><div class="label">Last hour</div><div class="value">{{ fmt_num(stats.last_hour) }}</div><div class="meta">{{ '%.1f'|format(stats.last_hour / 60) }} per minute</div></div>
+  <div class="tile"><div class="label">Last 24 hours</div><div class="value">{{ fmt_num(stats.last_day) }}</div><div class="meta">latest {{ fmt_date(stats.latest) }}</div></div>
+  <div class="tile"><div class="label">Dead letters</div><div class="value">{{ fmt_num(stats.dead_letters|length) }}</div><div class="meta">invalid events set aside</div></div>
+</section>
+
+<div class="cols2">
+<section>
+  <h2>Streams and consumers</h2>
+  {% if monitor is none %}<p class="meta">NATS monitoring not configured (WAKARI_NATS_MONITOR_URL).</p>
+  {% elif monitor.error %}<p class="warn">Monitoring unreachable: {{ monitor.error }}</p>
+  {% else %}
+  <table class="grid wide">
+    <tr><th>Stream / consumer</th><th class="num">Messages</th><th class="num">Pending</th><th class="num">Awaiting ack</th><th class="num">Redelivered</th></tr>
+    {% for s in monitor.streams %}
+      <tr><td><strong>{{ s.name }}</strong> <span class="meta">{{ fmt_bytes(s.bytes) }}</span></td><td class="num">{{ fmt_num(s.messages) }}</td><td></td><td></td><td></td></tr>
+      {% for c in s.consumers %}<tr><td>↳ {{ c.name }}</td><td class="num meta">at #{{ c.delivered }}</td><td class="num">{{ fmt_num(c.pending) }}</td>
+        <td class="num">{{ fmt_num(c.ack_pending) }}</td><td class="num">{% if c.redelivered %}<span class="warn">{{ fmt_num(c.redelivered) }}</span>{% else %}0{% endif %}</td></tr>{% endfor %}
+    {% endfor %}
+  </table>
+  <p class="meta">NATS {{ monitor.version }} · up {{ monitor.uptime }} · {{ monitor.connections }} connections · {{ fmt_num(monitor.in_msgs) }} in / {{ fmt_num(monitor.out_msgs) }} out</p>
+  {% endif %}
+</section>
+<section>
+  <h2>Sources, last 7 days</h2>
+  <table class="grid wide">
+    {% for s in stats.by_source %}<tr><td><a href="?view=record&source={{ s.source|urlencode }}">{{ s.source }}</a></td><td class="num">{{ fmt_num(s.n) }}</td><td class="meta">{{ fmt_date(s.latest) }}</td></tr>
+    {% else %}<tr><td class="empty">No events yet.</td></tr>{% endfor %}
+  </table>
+</section>
+</div>
+
+<h2>Live</h2>
+<div class="live">
+  <div class="row">
+    <button id="live-toggle" type="button">Start live feed</button>
+    <span class="meta" id="live-status">Shows new messages on <code>{{ pattern }}</code>{% if source %} from sources containing “{{ source }}”{% endif %} as they arrive.</span>
+  </div>
+  <div id="live-rows"></div>
+</div>
+
+<h2>Browse</h2>
+<form class="filters" method="get">
+  <select name="view">
+    <option value="stream" {% if view == 'stream' %}selected{% endif %}>Bus buffer (JetStream)</option>
+    <option value="record" {% if view == 'record' %}selected{% endif %}>Stored record (Postgres)</option>
+  </select>
+  <input name="subject" value="{{ pattern }}" placeholder="subject, e.g. wakari.evt.capture.>" title="NATS subject; * matches one token, > the rest">
+  <input name="source" value="{{ source }}" placeholder="source contains">
+  <input name="q" value="{{ text }}" placeholder="payload contains">
+  <button>Filter</button>
+</form>
+{% if error %}<p class="warn">{{ error }}</p>{% endif %}
+<div class="evts">
+{% for r in browse.rows %}{{ busrow(r, view) }}{% else %}<p class="empty">No matching events.</p>{% endfor %}
+</div>
+{% if browse.next_before %}
+<p><a href="?view={{ view }}&subject={{ pattern|urlencode }}&source={{ source|urlencode }}&q={{ text|urlencode }}&before={{ browse.next_before }}">Older →</a></p>
+{% endif %}
+
+{% if stats.dead_letters %}
+<h2>Dead letters</h2>
+{% for d in stats.dead_letters %}
+<details class="evt"><summary><span class="t">{{ fmt_date(d.received_at) }}</span> <code class="subj">{{ d.subject }}</code> <span class="warn">{{ d.error }}</span></summary>
+<div class="evt-body"><pre>{{ d.payload }}</pre></div></details>
+{% endfor %}
+{% endif %}
+
+<script>
+(function () {
+  const btn = document.getElementById('live-toggle');
+  const rows = document.getElementById('live-rows');
+  const status = document.getElementById('live-status');
+  const source = {{ source|tojson }};
+  const url = {{ url('/bus/live')|tojson }} + '?subject=' + encodeURIComponent({{ pattern|tojson }});
+  let es = null, count = 0;
+  function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+  function add(r) {
+    if (source && !(r.source || '').toLowerCase().includes(source.toLowerCase())) return;
+    const d = el('details', 'evt new');
+    const s = el('summary');
+    s.append(el('span', 't', new Date(r.time).toLocaleTimeString()), ' ', el('code', 'subj', r.subject), ' ',
+             el('span', 'src', r.source || ''), ' ', el('span', 'txt', (r.text || r.type || '').slice(0, 90)));
+    if (!r.valid_json) s.append(' ', el('span', 'pill bad', 'not JSON'));
+    const body = el('div', 'evt-body');
+    body.append(el('p', 'meta', 'type ' + (r.type || '–') + ' · id ' + (r.id || '–') + ' · ' + r.bytes + ' bytes'), el('pre', null, r.payload));
+    d.append(s, body);
+    rows.prepend(d);
+    while (rows.children.length > 200) rows.lastChild.remove();
+    count++;
+    status.textContent = count + ' message' + (count === 1 ? '' : 's') + ' since you started watching.';
+  }
+  btn.addEventListener('click', function () {
+    if (es) { es.close(); es = null; btn.textContent = 'Start live feed'; status.textContent = 'Paused.'; return; }
+    es = new EventSource(url);
+    btn.textContent = 'Pause';
+    status.textContent = 'Watching… nothing yet.';
+    es.onmessage = function (e) { try { add(JSON.parse(e.data)); } catch (err) {} };
+    es.onerror = function () { status.textContent = 'Connection lost; retrying…'; };
+  });
+})();
+</script>
+{% endblock %}

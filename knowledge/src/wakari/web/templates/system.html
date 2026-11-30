@@ -1,0 +1,134 @@
+{% extends "base.html" %}
+{% block title %}System · {{ site_title }}{% endblock %}
+
+{% macro bars(series, label) %}
+{# One series, one hue, bars anchored to the baseline with rounded tops; hover shows the day and value. #}
+{% set w = 600 %}{% set h = 72 %}{% set n = series|length %}
+{% set peak = (series|map(attribute='n')|max) or 0 %}
+{% set step = w / n %}{% set bw = step - 2 %}
+<figure class="spark">
+  <figcaption><span class="k">{{ label }}</span> <span class="meta">{{ fmt_num(series|sum(attribute='n')) }} in {{ n }} days · peak {{ fmt_num(peak) }}/day</span></figcaption>
+  <svg viewBox="0 0 {{ w }} {{ h + 14 }}" role="img" aria-label="{{ label }} per day, last {{ n }} days">
+    <line x1="0" y1="{{ h }}" x2="{{ w }}" y2="{{ h }}" class="base"/>
+    {% for p in series %}
+      {% set x = loop.index0 * step + 1 %}
+      {% set bh = (p.n / peak * (h - 4)) if peak else 0 %}
+      <g class="bar">
+        <rect class="hit" x="{{ x - 1 }}" y="0" width="{{ step }}" height="{{ h }}"/>
+        {% if bh > 0 %}{% set r = [2, bh, bw / 2]|min %}
+        <path d="M{{ x }},{{ h }} V{{ h - bh + r }} Q{{ x }},{{ h - bh }} {{ x + r }},{{ h - bh }} H{{ x + bw - r }} Q{{ x + bw }},{{ h - bh }} {{ x + bw }},{{ h - bh + r }} V{{ h }} Z"/>
+        {% endif %}
+        <title>{{ p.day.strftime('%a %-d %b') }}: {{ fmt_num(p.n) }}</title>
+      </g>
+    {% endfor %}
+    <text x="0" y="{{ h + 12 }}" class="axis">{{ series[0].day.strftime('%-d %b') }}</text>
+    <text x="{{ w }}" y="{{ h + 12 }}" class="axis" text-anchor="end">today</text>
+  </svg>
+</figure>
+{% endmacro %}
+
+{% block content %}
+<h1>System</h1>
+<p class="meta">Database {{ storage.database.name }} · {{ fmt_bytes(storage.database.bytes) }} · up since {{ fmt_date(access.database.started) }}
+  · embeddings {{ models.embed }} · answers {{ models.chat or 'off' }} · extraction {{ models.extract or 'off' }}</p>
+
+<section class="tiles">
+  {% for label, value, sub in [
+      ('Notes and items', counts.documents, ''),
+      ('Chunks', counts.chunks, fmt_num(counts.embeddings) ~ ' embeddings'),
+      ('Triples', counts.quads, fmt_num(counts.graphs) ~ ' named graphs'),
+      ('People', counts.people, fmt_num(counts.organizations) ~ ' organisations · ' ~ fmt_num(counts.places) ~ ' places'),
+      ('Topics', counts.topics, ''),
+      ('Attachments', counts.attachments, fmt_bytes(counts.attachment_bytes) ~ ' · ' ~ fmt_num(counts.attachments_with_text) ~ ' with text'),
+      ('Events', counts.events, fmt_num(counts.dead_letters) ~ ' dead letters'),
+    ] %}
+    <div class="tile"><div class="label">{{ label }}</div><div class="value">{{ fmt_num(value) }}</div><div class="meta">{{ sub }}</div></div>
+  {% endfor %}
+</section>
+
+<h2>Activity, last 30 days</h2>
+<div class="sparks">
+{% for kind, series in activity.items() %}{{ bars(series, kind[:1]|upper ~ kind[1:]) }}{% else %}<p class="empty">No activity recorded yet.</p>{% endfor %}
+</div>
+
+<div class="cols2">
+<section>
+  <h2>Processing queue</h2>
+  <table class="grid wide">
+    <tr><th>Status</th><th>Jobs</th></tr>
+    {% for s in ['queued', 'running', 'done', 'failed'] %}<tr><td>{{ s }}</td><td>{{ fmt_num(queue.jobs.get(s, 0)) }}{% if s == 'failed' and queue.jobs.get(s) %} <span class="warn">⚠</span>{% endif %}</td></tr>{% endfor %}
+  </table>
+  {% if queue.oldest_pending %}<p class="meta">Oldest waiting job since {{ fmt_date(queue.oldest_pending) }}</p>{% endif %}
+  {% if queue.recent_failures %}
+  <details><summary>Recent errors</summary>
+    <table class="grid wide">{% for f in queue.recent_failures %}<tr><td>{{ f.type }}</td><td>{{ f.attempts }}×</td><td class="meta">{{ f.last_error }}</td></tr>{% endfor %}</table>
+  </details>
+  {% endif %}
+</section>
+
+<section>
+  <h2>Event bus</h2>
+  {% if bus is none %}<p class="meta">Not configured (set WAKARI_NATS_MONITOR_URL to the NATS monitoring endpoint).</p>
+  {% elif bus.error %}<p class="warn">Unreachable: {{ bus.error }}</p>
+  {% else %}
+  <p class="meta">NATS {{ bus.version }} · up {{ bus.uptime }} · {{ bus.connections }} connections · {{ fmt_num(bus.in_msgs) }} messages in, {{ fmt_num(bus.out_msgs) }} out</p>
+  <table class="grid wide">
+    <tr><th>Stream / consumer</th><th>Messages</th><th>Pending</th><th>Awaiting ack</th></tr>
+    {% for s in bus.streams %}
+      <tr><td><strong>{{ s.name }}</strong></td><td>{{ fmt_num(s.messages) }} · {{ fmt_bytes(s.bytes) }}</td><td></td><td></td></tr>
+      {% for c in s.consumers %}<tr><td>↳ {{ c.name }}</td><td class="meta">delivered to #{{ c.delivered }}</td><td>{{ fmt_num(c.pending) }}</td><td>{{ fmt_num(c.ack_pending) }}</td></tr>{% endfor %}
+    {% endfor %}
+  </table>
+  {% endif %}
+</section>
+</div>
+
+<h2>Space used</h2>
+<table class="grid wide">
+  <tr><th>Table</th><th class="num">Rows (est.)</th><th class="num">Data</th><th class="num">Indexes</th><th class="num">Total</th><th></th></tr>
+  {% set biggest = (storage.tables|map(attribute='total_bytes')|max) or 1 %}
+  {% for t in storage.tables %}
+  <tr><td>{{ t.name }}</td><td class="num">{{ fmt_num(t.est_rows if t.est_rows >= 0 else '–') }}</td><td class="num">{{ fmt_bytes(t.table_bytes) }}</td>
+      <td class="num">{{ fmt_bytes(t.index_bytes) }}</td><td class="num">{{ fmt_bytes(t.total_bytes) }}</td>
+      <td class="barcell"><span class="hbar" style="width: {{ (t.total_bytes / biggest * 100)|round(1) }}%"></span></td></tr>
+  {% endfor %}
+  {% if blobs %}<tr><td>Attachment store <span class="meta">{{ blobs.path }}</span></td><td class="num">{{ fmt_num(blobs.files) }} files</td><td class="num">{{ fmt_bytes(blobs.bytes) }}</td><td></td><td class="num">{{ fmt_bytes(blobs.bytes) }}</td><td></td></tr>{% endif %}
+</table>
+
+<div class="cols2">
+<section>
+  <h2>Records</h2>
+  <table class="grid wide">
+    <tr><th>Items by kind</th><th class="num">Count</th></tr>
+    {% for r in counts.documents_by_kind %}<tr><td>{{ r.kind }} <span class="meta">{{ r.sensitivity }}</span></td><td class="num">{{ fmt_num(r.n) }}</td></tr>{% endfor %}
+    <tr><th>Embeddings by model</th><th class="num">Count</th></tr>
+    {% for r in counts.embeddings_by_model %}<tr><td>{{ r.model }} <span class="meta">{{ r.dims }} dims</span></td><td class="num">{{ fmt_num(r.n) }}</td></tr>{% endfor %}
+    <tr><th>Attachments by extraction</th><th class="num">Count</th></tr>
+    {% for r in counts.attachments_by_method %}<tr><td>{{ r.method }}{% if r.errors %} <span class="warn">{{ r.errors }} with errors</span>{% endif %}</td><td class="num">{{ fmt_num(r.n) }}</td></tr>{% endfor %}
+  </table>
+  <h2>Events by type</h2>
+  <table class="grid wide">
+    {% for r in counts.events_by_type %}<tr><td>{{ r.type }}</td><td class="num">{{ fmt_num(r.n) }}</td><td class="meta">{{ fmt_date(r.last) }}</td></tr>{% endfor %}
+  </table>
+</section>
+<section>
+  <h2>Database access</h2>
+  {% set d = access.database %}
+  <table class="grid wide">
+    <tr><td>Open connections</td><td class="num">{{ d.connections }}</td></tr>
+    <tr><td>Transactions committed</td><td class="num">{{ fmt_num(d.commits) }}</td></tr>
+    <tr><td>Rolled back</td><td class="num">{{ fmt_num(d.rollbacks) }}</td></tr>
+    <tr><td>Cache hit ratio</td><td class="num">{{ '%.1f%%'|format(d.cache_hit_ratio * 100) if d.cache_hit_ratio is not none else '–' }}</td></tr>
+    <tr><td>Rows read (returned / fetched)</td><td class="num">{{ fmt_num(d.tup_returned) }} / {{ fmt_num(d.tup_fetched) }}</td></tr>
+    <tr><td>Rows written (insert / update / delete)</td><td class="num">{{ fmt_num(d.tup_inserted) }} / {{ fmt_num(d.tup_updated) }} / {{ fmt_num(d.tup_deleted) }}</td></tr>
+  </table>
+  <p class="meta">Counted since {{ fmt_date(d.stats_reset or d.started) }}.</p>
+  <h2>Table access</h2>
+  <table class="grid wide">
+    <tr><th>Table</th><th class="num">Scans (seq / index)</th><th class="num">Writes</th><th class="num">Dead rows</th></tr>
+    {% for t in access.tables %}<tr><td>{{ t.name }}</td><td class="num">{{ fmt_num(t.seq_scan) }} / {{ fmt_num(t.idx_scan) }}</td>
+      <td class="num">{{ fmt_num(t.inserts + t.updates + t.deletes) }}</td><td class="num">{{ fmt_num(t.dead) }}</td></tr>{% endfor %}
+  </table>
+</section>
+</div>
+{% endblock %}
