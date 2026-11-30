@@ -5,6 +5,8 @@ import WakariTranscription
 
 /// What the platform shell provides to the shared views: things SwiftUI can't do portably.
 public struct CaptureShell {
+    /// Shown at the top of the panel, e.g. "0.2.1".
+    public var appVersion: String
     public var hotkeyLabel: String
     public var reveal: (URL) -> Void
     public var open: (URL) -> Void
@@ -16,9 +18,10 @@ public struct CaptureShell {
     /// Attach an image from the clipboard. nil hides the button.
     public var pasteImage: (() -> Void)?
 
-    public init(hotkeyLabel: String, reveal: @escaping (URL) -> Void, open: @escaping (URL) -> Void,
+    public init(appVersion: String, hotkeyLabel: String, reveal: @escaping (URL) -> Void, open: @escaping (URL) -> Void,
                 openSettings: @escaping () -> Void, addFiles: (() -> Void)? = nil,
                 takeScreenshot: (() -> Void)? = nil, pasteImage: (() -> Void)? = nil) {
+        self.appVersion = appVersion
         self.hotkeyLabel = hotkeyLabel
         self.reveal = reveal
         self.open = open
@@ -60,13 +63,22 @@ public struct CaptureView: View {
 
     public var body: some View {
         VStack(spacing: 10) {
-            Picker("", selection: $state.tab) {
-                Text("Capture").tag(Tab.capture)
-                Text("History").tag(Tab.history)
+            ZStack {
+                Picker("", selection: $state.tab) {
+                    Text("Capture").tag(Tab.capture)
+                    Text("History").tag(Tab.history)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(maxWidth: 260)
+                HStack {
+                    Spacer()
+                    Text("v\(shell.appVersion)")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .help("Wakari Capture version \(shell.appVersion)")
+                }
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .frame(maxWidth: 260)
 
             switch state.tab {
             case .capture: captureTab

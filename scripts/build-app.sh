@@ -16,11 +16,16 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/WakariCapture"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 
+# The version shown in the app comes from ./VERSION (semantic versioning: MAJOR.MINOR.PATCH).
+VERSION="$(tr -d '[:space:]' < VERSION)"
+/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VERSION" "$APP/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c "Set :CFBundleVersion $(git rev-list --count HEAD 2>/dev/null || echo 1)" "$APP/Contents/Info.plist"
+
 # Ad-hoc signature so macOS will show the microphone prompt. Because it's ad-hoc, macOS may ask
 # for microphone access again after each rebuild. A Developer ID signature fixes that later.
 codesign --force --sign - --identifier dev.wakari.capture "$APP"
 
-echo "Built $APP"
+echo "Built $APP (version $VERSION)"
 
 if [[ "${1:-}" == "--install" ]]; then
   mkdir -p "$HOME/Applications"

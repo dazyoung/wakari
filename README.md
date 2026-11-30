@@ -101,6 +101,8 @@ scripts/build-app.sh --install  # also copies it to ~/Applications and launches 
 
 The first launch downloads the speech model (about 140 MB for the default) to `~/Library/Application Support/Wakari/Models`. After that it works offline. macOS will ask for microphone access the first time you record.
 
+The version lives in `VERSION` ([semantic versioning](https://semver.org)) and is shown at the top right of the panel, in the right-click menu and in the Settings title. Bump it with every change you ship.
+
 The app is ad-hoc signed, so macOS may ask for microphone access again after each rebuild. The first screenshot asks for Screen Recording permission.
 
 ### Transcribing a file

@@ -81,6 +81,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func showMenu() {
         let menu = NSMenu()
+        let about = NSMenuItem(title: "Wakari Capture \(appVersion)", action: nil, keyEquivalent: "")
+        about.isEnabled = false
+        menu.addItem(about)
+        menu.addItem(.separator())
         let toggle = NSMenuItem(title: model.isRecording ? "Stop Dictation" : "Start Dictation", action: #selector(menuToggle), keyEquivalent: "")
         toggle.target = self
         menu.addItem(toggle)
@@ -137,6 +141,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         panel.setFrameAutosaveName("WakariCapturePanel")
 
         let shell = CaptureShell(
+            appVersion: appVersion,
             hotkeyLabel: combo.label,
             reveal: { NSWorkspace.shared.activateFileViewerSelecting([$0]) },
             open: { NSWorkspace.shared.open($0) },
@@ -255,7 +260,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 self?.model.applySettings()
             })
             let window = NSWindow(contentViewController: host)
-            window.title = "Wakari Capture Settings"
+            window.title = "Wakari Capture Settings · v\(appVersion)"
             window.styleMask = [.titled, .closable, .resizable]
             window.setContentSize(NSSize(width: 520, height: 640))
             window.minSize = NSSize(width: 480, height: 420)
