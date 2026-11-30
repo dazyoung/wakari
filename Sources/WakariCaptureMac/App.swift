@@ -1,0 +1,194 @@
+import AppKit
+import Combine
+import SwiftUI
+import WakariCaptureUI
+
+let appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
+
+@main
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+    static func main() {
+        if FileCommand.runIfRequested() {
+            RunLoop.main.run()
+            return
+        }
+        let app = NSApplication.shared
+        let delegate = AppDelegate()
+        app.delegate = delegate
+        app.setActivationPolicy(.accessory) // menu bar only, no Dock icon
+        app.run()
+    }
+
+    private let settings = CaptureSettings()
+    private lazy var model = CaptureModel(settings: settings, device: "mac", captureApp: "wakari-capture/\(appVersion)")
+    private let combo = HotKey.Combo.default
+    private var statusItem: NSStatusItem!
+    private var panel: NSPanel!
+    private var settingsWindow: NSWindow?
+    private var hotKey: HotKey?
+    private var cancellables: Set<AnyCancellable> = []
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        setUpStatusItem()
+        setUpPanel()
+
+        hotKey = HotKey(combo) { [weak self] in self?.hotKeyPressed() }
+        if hotKey == nil {
+            model.errorMessage = "Couldn't register \(combo.label); another app may be using it."
+        }
+
+        model.$phase
+            .receive(on: RunLoop.main)
+            .sink { [weak self] phase in self?.updateIcon(phase) }
+            .store(in: &cancellables)
+
+        model.warmUp()
+    }
+
+    // MARK: Status item
+
+    private func setUpStatusItem() {
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        statusItem.button?.target = self
+        statusItem.button?.action = #selector(statusItemClicked(_:))
+        statusItem.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
+        updateIcon(.idle)
+    }
+
+    private func updateIcon(_ phase: CaptureModel.Phase) {
+        let name: String
+        switch phase {
+        case .recording: name = "record.circle.fill"
+        case .starting, .finishing: name = "ellipsis.circle"
+        case .idle: name = "waveform.circle"
+        }
+        let image = NSImage(systemSymbolName: name, accessibilityDescription: "Wakari Capture")
+        image?.isTemplate = phase != .recording
+        statusItem.button?.image = image
+        statusItem.button?.contentTintColor = phase == .recording ? .systemRed : nil
+    }
+
+    @objc private func statusItemClicked(_ sender: NSStatusBarButton) {
+        if NSApp.currentEvent?.type == .rightMouseUp {
+            showMenu()
+        } else {
+            togglePanel()
+        }
+    }
+
+    private func showMenu() {
+        let menu = NSMenu()
+        let toggle = NSMenuItem(title: model.isRecording ? "Stop Dictation" : "Start Dictation", action: #selector(menuToggle), keyEquivalent: "")
+        toggle.target = self
+        menu.addItem(toggle)
+        let inbox = NSMenuItem(title: "Open Inbox Folder", action: #selector(openInbox), keyEquivalent: "")
+        inbox.target = self
+        menu.addItem(inbox)
+        menu.addItem(.separator())
+        let prefs = NSMenuItem(title: "Settings…", action: #selector(openSettings), keyEquivalent: ",")
+        prefs.target = self
+        menu.addItem(prefs)
+        menu.addItem(.separator())
+        menu.addItem(NSMenuItem(title: "Quit Wakari Capture", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
+        statusItem.menu = menu
+        statusItem.button?.performClick(nil)
+        statusItem.menu = nil
+    }
+
+    @objc private func menuToggle() { hotKeyPressed() }
+
+    @objc private func openInbox() {
+        let folder = settings.inboxFolder
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        NSWorkspace.shared.open(folder)
+    }
+
+    // MARK: Panel
+
+    private func setUpPanel() {
+        panel = NSPanel(
+            contentRect: NSRect(x: 0, y: 0, width: 640, height: 340),
+            styleMask: [.titled, .closable, .resizable, .fullSizeContentView, .nonactivatingPanel],
+            backing: .buffered,
+            defer: true
+        )
+        panel.title = "Wakari Capture"
+        panel.titleVisibility = .hidden
+        panel.titlebarAppearsTransparent = true
+        panel.isFloatingPanel = true
+        panel.level = .floating
+        panel.hidesOnDeactivate = false
+        panel.isReleasedWhenClosed = false
+        panel.becomesKeyOnlyIfNeeded = true
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        panel.minSize = NSSize(width: 420, height: 260)
+        panel.delegate = self
+        panel.setFrameAutosaveName("WakariCapturePanel")
+
+        let view = CaptureView(
+            model: model,
+            hotkeyLabel: combo.label,
+            reveal: { NSWorkspace.shared.activateFileViewerSelecting([$0]) },
+            openSettings: { [weak self] in self?.openSettings() }
+        )
+        panel.contentView = NSHostingView(rootView: view)
+        if !panel.setFrameUsingName("WakariCapturePanel") {
+            positionPanelUnderStatusItem()
+        }
+    }
+
+    private func positionPanelUnderStatusItem() {
+        guard let buttonWindow = statusItem.button?.window, let screen = buttonWindow.screen ?? NSScreen.main else {
+            panel.center(); return
+        }
+        let anchor = buttonWindow.frame
+        var origin = NSPoint(x: anchor.midX - panel.frame.width / 2, y: anchor.minY - panel.frame.height - 6)
+        origin.x = min(max(origin.x, screen.visibleFrame.minX + 8), screen.visibleFrame.maxX - panel.frame.width - 8)
+        panel.setFrameOrigin(origin)
+    }
+
+    private func togglePanel() {
+        if panel.isVisible {
+            panel.orderOut(nil)
+        } else {
+            showPanel(activate: true)
+        }
+    }
+
+    /// `activate: false` shows the panel without taking focus from the app you're in, so the hotkey
+    /// doesn't interrupt what you're doing. Click into Notes to type.
+    private func showPanel(activate: Bool) {
+        if activate {
+            NSApp.activate(ignoringOtherApps: true)
+            panel.makeKeyAndOrderFront(nil)
+        } else {
+            panel.orderFrontRegardless()
+        }
+    }
+
+    private func hotKeyPressed() {
+        if model.phase == .idle {
+            showPanel(activate: false)
+        }
+        model.toggle()
+    }
+
+    // MARK: Settings
+
+    @objc private func openSettings() {
+        if settingsWindow == nil {
+            let host = NSHostingController(rootView: SettingsView(settings: settings, hotkeyLabel: combo.label) { [weak self] in
+                self?.model.applySettings()
+            })
+            let window = NSWindow(contentViewController: host)
+            window.title = "Wakari Capture Settings"
+            window.styleMask = [.titled, .closable]
+            window.isReleasedWhenClosed = false
+            settingsWindow = window
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        settingsWindow?.center()
+        settingsWindow?.makeKeyAndOrderFront(nil)
+    }
+}

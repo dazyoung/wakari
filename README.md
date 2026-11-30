@@ -1,0 +1,121 @@
+# Wakari
+
+Wakari is a local-first "second brain": tools that capture what you say, hear and think, keep it on your own machine, and make it searchable later.
+
+This repository currently contains the first piece, **Wakari Capture**.
+
+## Wakari Capture (macOS)
+
+A small menu bar app for dictation.
+
+- Press **⌃⌥D** anywhere to start talking; press it again to stop.
+- Your speech is transcribed **on your Mac** with [Whisper](https://github.com/openai/whisper) via [WhisperKit](https://github.com/argmaxinc/WhisperKit) (Core ML / Neural Engine). Audio is never uploaded and never written to disk.
+- A floating panel shows the live transcript beside a **Notes** box, plus an optional **Topic**.
+- When you stop, the session is saved as one Markdown file in your **inbox folder** (default `~/Wakari/Inbox`).
+
+Click the menu bar icon to show or hide the panel. Right-click it for Start/Stop, Open Inbox Folder, Settings and Quit.
+
+### Requirements
+
+- macOS 14 or later, Apple Silicon recommended
+- Swift 6 toolchain: Xcode **or** just the Command Line Tools (`xcode-select --install`)
+
+### Build and run
+
+```bash
+scripts/build-app.sh            # builds "build/Wakari Capture.app"
+scripts/build-app.sh --install  # also copies it to ~/Applications and launches it
+```
+
+The first launch downloads the speech model (about 140 MB for the default) to `~/Library/Application Support/Wakari/Models`. After that it works offline. macOS will ask for microphone access the first time you record.
+
+The app is ad-hoc signed, so macOS may ask for microphone access again after each rebuild.
+
+### Transcribing a file
+
+The same binary can transcribe an audio file into the inbox without the UI, which is useful for voice memos and for testing:
+
+```bash
+"build/Wakari Capture.app/Contents/MacOS/WakariCapture" --transcribe memo.m4a --topic "Voice memo"
+```
+
+### Settings
+
+| Setting | Default | Notes |
+|---|---|---|
+| Inbox folder | `~/Wakari/Inbox` | Any folder. Wakari Capture only adds files here. |
+| Model | Whisper Base (English) | Small (English) and Large v3 Turbo (multilingual) are also offered. |
+| Language | English | Only used by multilingual models. |
+| Free memory after | 15 minutes idle | Unloads the model; it reloads on the next recording. |
+
+Environment override for development: `WAKARI_MODELS_DIR` changes where models are stored. Defaults can be overridden at launch, e.g. `--args -inbox.folder /some/path`.
+
+## Inbox file format
+
+Each capture is one UTF-8 Markdown file named `YYYY-MM-DD-HHMMSS-<source>[-<topic-slug>].md` with YAML front matter. `wakari_format` versions the schema for whatever ingests the inbox.
+
+```markdown
+---
+wakari_format: 1
+id: 2cc820fc-7597-4c15-a852-9a2e1a753250
+source: dictation
+status: inbox
+started: 2026-11-30T12:18:27Z
+ended: 2026-11-30T12:18:57Z
+duration_seconds: 30
+topic: "Pricing idea"
+transcription:
+  engine: "whisperkit"
+  model: "openai_whisper-base.en"
+  language: "en"
+device: "mac"
+capture_app: "wakari-capture/0.1.0"
+---
+
+# Pricing idea
+
+## Transcript
+
+We should try usage based pricing for the consulting offer…
+
+## Notes
+
+- follow up next week
+```
+
+| Field | Meaning |
+|---|---|
+| `source` | `dictation` today. `meeting` and `note` are reserved. |
+| `status` | Always `inbox` when written. An ingester may change or move the file once processed. |
+| `started` / `ended` | ISO 8601 with the local UTC offset. |
+| `topic` | Present only when you typed one. |
+| `## Notes` | Present only when you typed notes. |
+
+## Code layout
+
+It's a Swift package, split so the logic can be shared with an iPhone/iPad app later.
+
+| Target | Platforms | What it does |
+|---|---|---|
+| `WakariCore` | any | `Capture` model, Markdown rendering, inbox writer. No UI, no audio. |
+| `WakariTranscription` | macOS, iOS | `LiveTranscriber` protocol and the WhisperKit implementation. |
+| `WakariCaptureUI` | macOS, iOS | SwiftUI capture panel, view model and settings. |
+| `WakariCaptureMac` | macOS | Menu bar shell: status item, floating panel, global hotkey, settings window. |
+
+```bash
+swift build
+swift test
+```
+
+## Roadmap
+
+Not built yet:
+
+- iPhone / iPad capture app reusing `WakariCaptureUI`
+- Meeting capture (Zoom, Meet, Teams) from system audio, as a second audio source behind `LiveTranscriber`
+- A configurable hotkey
+- The knowledge core that ingests the inbox (search, embeddings)
+
+## License
+
+MIT, see [LICENSE](LICENSE).
