@@ -1,9 +1,11 @@
 import Combine
 import Foundation
 import WakariCore
+import WakariSummary
 import WakariTranscription
 
-/// Drives one capture at a time: idle → recording → finishing → idle (file saved).
+/// Drives one capture at a time: idle → recording → finishing → idle (file saved), plus the
+/// history of saved captures and their summaries.
 /// Platform-neutral so the iPhone/iPad app can reuse it with its own shell.
 @MainActor
 public final class CaptureModel: ObservableObject {
@@ -23,12 +25,22 @@ public final class CaptureModel: ObservableObject {
 
     @Published public var topic: String = ""
     @Published public var notes: String = ""
+    /// Files waiting to be saved with the next capture.
+    @Published public private(set) var stagedAttachments: [URL] = []
+
+    /// Saved captures in the inbox, newest first.
+    @Published public private(set) var history: [InboxEntry] = []
+    /// Captures whose summary is being generated.
+    @Published public private(set) var summarizing: Set<URL> = []
+    /// Last summary error per capture, shown in the history detail.
+    @Published public private(set) var summaryErrors: [URL: String] = [:]
 
     public let settings: CaptureSettings
     private var transcriber: LiveTranscriber
     private let device: String
     private let captureApp: String
     private var idleUnloadTask: Task<Void, Never>?
+    private var stagingSession = UUID()
 
     public init(settings: CaptureSettings, device: String, captureApp: String) {
         self.settings = settings
@@ -72,6 +84,8 @@ public final class CaptureModel: ObservableObject {
         warmUp()
     }
 
+    // MARK: Recording
+
     public func toggle() {
         switch phase {
         case .idle: start()
@@ -114,14 +128,15 @@ public final class CaptureModel: ObservableObject {
                 errorMessage = "Couldn't finish transcribing: \(error.localizedDescription). Saved the live text instead."
             }
             snapshot = TranscriptSnapshot(confirmed: transcript)
-            save(transcript: transcript, startedAt: startedAt, endedAt: endedAt)
+            let saved = save(transcript: transcript, startedAt: startedAt, endedAt: endedAt)
             phase = .idle
             self.startedAt = nil
             scheduleIdleUnload()
+            if let saved { summarize(saved, automatic: true) }
         }
     }
 
-    /// Stop without saving.
+    /// Stop without saving. Staged attachments are kept for the next capture.
     public func discard() {
         guard phase == .recording else { return }
         phase = .finishing
@@ -134,7 +149,7 @@ public final class CaptureModel: ObservableObject {
         }
     }
 
-    private func save(transcript: String, startedAt: Date, endedAt: Date) {
+    private func save(transcript: String, startedAt: Date, endedAt: Date) -> URL? {
         let capture = Capture(
             source: .dictation,
             startedAt: startedAt,
@@ -148,16 +163,23 @@ public final class CaptureModel: ObservableObject {
             device: device,
             captureApp: captureApp
         )
-        guard !capture.isEmpty else {
+        guard !capture.isEmpty || !stagedAttachments.isEmpty else {
             errorMessage = "Nothing was captured, so nothing was saved."
-            return
+            return nil
         }
         do {
-            lastSaved = try InboxWriter(folder: settings.inboxFolder).write(capture)
+            let url = try InboxWriter(folder: settings.inboxFolder).write(capture, stagedAttachments: stagedAttachments)
+            lastSaved = url
             topic = ""
             notes = ""
+            stagedAttachments = []
+            try? FileManager.default.removeItem(at: stagingDirectory)
+            stagingSession = UUID()
+            refreshHistory()
+            return url
         } catch {
             errorMessage = "Couldn't save to \(settings.inboxFolder.path): \(error.localizedDescription)"
+            return nil
         }
     }
 
@@ -170,6 +192,113 @@ public final class CaptureModel: ObservableObject {
             try? await Task.sleep(nanoseconds: UInt64(minutes) * 60 * 1_000_000_000)
             guard !Task.isCancelled, let self, self.phase == .idle else { return }
             await self.transcriber.unload()
+        }
+    }
+
+    // MARK: Attachments
+
+    private var stagingDirectory: URL {
+        settings.stagingFolder.appendingPathComponent(stagingSession.uuidString, isDirectory: true)
+    }
+
+    /// Copy a file (from a file picker or drag and drop) into staging.
+    public func addAttachment(copying url: URL) {
+        let accessing = url.startAccessingSecurityScopedResource()
+        defer { if accessing { url.stopAccessingSecurityScopedResource() } }
+        do {
+            let dest = try stagingURL(for: url.lastPathComponent)
+            try FileManager.default.copyItem(at: url, to: dest)
+            stagedAttachments.append(dest)
+        } catch {
+            errorMessage = "Couldn't attach \(url.lastPathComponent): \(error.localizedDescription)"
+        }
+    }
+
+    /// Move a file you created (e.g. a fresh screenshot) into staging.
+    public func addAttachment(moving url: URL) {
+        do {
+            let dest = try stagingURL(for: url.lastPathComponent)
+            try FileManager.default.moveItem(at: url, to: dest)
+            stagedAttachments.append(dest)
+        } catch {
+            errorMessage = "Couldn't attach \(url.lastPathComponent): \(error.localizedDescription)"
+        }
+    }
+
+    /// Save raw data (e.g. a pasted image) as an attachment.
+    public func addAttachment(data: Data, fileName: String) {
+        do {
+            let dest = try stagingURL(for: fileName)
+            try data.write(to: dest)
+            stagedAttachments.append(dest)
+        } catch {
+            errorMessage = "Couldn't attach \(fileName): \(error.localizedDescription)"
+        }
+    }
+
+    public func removeAttachment(_ url: URL) {
+        stagedAttachments.removeAll { $0 == url }
+        try? FileManager.default.removeItem(at: url)
+    }
+
+    private func stagingURL(for name: String) throws -> URL {
+        let dir = stagingDirectory
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        var candidate = dir.appendingPathComponent(name)
+        let stem = (name as NSString).deletingPathExtension
+        let ext = (name as NSString).pathExtension
+        var n = 2
+        while FileManager.default.fileExists(atPath: candidate.path) {
+            candidate = dir.appendingPathComponent(ext.isEmpty ? "\(stem)-\(n)" : "\(stem)-\(n).\(ext)")
+            n += 1
+        }
+        return candidate
+    }
+
+    // MARK: History and summaries
+
+    public func refreshHistory() {
+        let folder = settings.inboxFolder
+        Task.detached(priority: .utility) {
+            let entries = InboxReader.entries(in: folder)
+            await MainActor.run { [weak self] in self?.history = entries }
+        }
+    }
+
+    /// Generate (or regenerate) the summary for a saved capture and write it into the file.
+    /// `automatic` is true right after recording: then a missing API key is only a gentle hint.
+    public func summarize(_ url: URL, automatic: Bool = false) {
+        guard !summarizing.contains(url) else { return }
+        guard let summarizer = settings.makeSummarizer() else {
+            if !automatic { summaryErrors[url] = "Summaries are off. Turn them on in Settings." }
+            return
+        }
+        summarizing.insert(url)
+        summaryErrors[url] = nil
+        Task {
+            defer { summarizing.remove(url) }
+            do {
+                guard var capture = try CaptureDocument.read(url) else {
+                    summaryErrors[url] = "Couldn't read this capture."
+                    return
+                }
+                guard !capture.transcript.isEmpty || !capture.notes.isEmpty else { return }
+                capture.summary = try await summarizer.summarize(capture)
+                capture.summaryModel = summarizer.modelLabel
+                // The file may have changed while we waited; re-read and only replace the summary.
+                if var latest = try CaptureDocument.read(url) {
+                    latest.summary = capture.summary
+                    latest.summaryModel = capture.summaryModel
+                    capture = latest
+                }
+                try InboxWriter.update(capture, at: url)
+                refreshHistory()
+            } catch {
+                summaryErrors[url] = error.localizedDescription
+                if automatic, lastSaved == url, errorMessage == nil {
+                    errorMessage = "Saved, but no summary: \(error.localizedDescription)"
+                }
+            }
         }
     }
 }

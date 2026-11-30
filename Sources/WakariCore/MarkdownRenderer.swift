@@ -30,6 +30,12 @@ import Foundation
 ///
 /// ## Notes
 /// …
+///
+/// ## Attachments        (only if any)
+/// - ![screenshot-1.png](<2026-11-30-121106-dictation-pricing-idea.assets/screenshot-1.png>)
+///
+/// ## Summary            (only once generated)
+/// …
 /// ```
 public enum MarkdownRenderer {
     public static let formatVersion = 1
@@ -54,6 +60,13 @@ public enum MarkdownRenderer {
         }
         fm.append("device: \(yamlString(capture.device))")
         fm.append("capture_app: \(yamlString(capture.captureApp))")
+        if !capture.attachments.isEmpty {
+            fm.append("attachments:")
+            for a in capture.attachments { fm.append("  - \(yamlString(a.path))") }
+        }
+        if capture.summary != nil, let m = capture.summaryModel {
+            fm.append("summary_model: \(yamlString(m))")
+        }
         fm.append("---")
 
         var body: [String] = []
@@ -69,6 +82,21 @@ public enum MarkdownRenderer {
             body.append("## Notes")
             body.append("")
             body.append(notes)
+        }
+        if !capture.attachments.isEmpty {
+            body.append("")
+            body.append("## Attachments")
+            body.append("")
+            for a in capture.attachments {
+                let link = "[\(escapeLinkText(a.fileName))](<\(a.path)>)"
+                body.append(a.isImage ? "- !\(link)" : "- \(link)")
+            }
+        }
+        if let summary = capture.summary?.trimmingCharacters(in: .whitespacesAndNewlines), !summary.isEmpty {
+            body.append("")
+            body.append("## Summary")
+            body.append("")
+            body.append(summary)
         }
 
         return fm.joined(separator: "\n") + "\n\n" + body.joined(separator: "\n") + "\n"
@@ -95,6 +123,10 @@ public enum MarkdownRenderer {
         f.timeZone = tz
         f.formatOptions = [.withInternetDateTime]
         return f.string(from: date)
+    }
+
+    static func escapeLinkText(_ s: String) -> String {
+        s.replacingOccurrences(of: "[", with: "\\[").replacingOccurrences(of: "]", with: "\\]")
     }
 
     /// Always double-quote and escape, so topics like `yes`, `12:30` or `- foo` stay strings.

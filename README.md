@@ -79,10 +79,13 @@ A small menu bar app for dictation.
 
 - Press **⌃⌥D** anywhere to start talking; press it again to stop.
 - Your speech is transcribed **on your Mac** with [Whisper](https://github.com/openai/whisper) via [WhisperKit](https://github.com/argmaxinc/WhisperKit) (Core ML / Neural Engine). Audio is never uploaded and never written to disk.
-- A floating panel shows the live transcript beside a **Notes** box, plus an optional **Topic**.
-- When you stop, the session is saved as one Markdown file in your **inbox folder** (default `~/Wakari/Inbox`).
+- A floating panel shows the live transcript beside a **Notes** box and **Attachments**, plus an optional **Topic**.
+- Attach files and screenshots as you go: drag them onto the panel, use **File…**, take a **Screenshot** (drag out an area, or press Space for a window), or **Paste** an image or file you copied.
+- When you stop, the session is saved as one Markdown file in your **inbox folder** (default `~/Wakari/Inbox`), with attachments in a folder beside it.
+- A **summary** is then generated and added at the end of the file, using Claude or a local model through Ollama (see Settings).
+- The **History** tab lists previous captures, newest first, with search. Select one to read its transcript, notes, attachments and summary, or to regenerate the summary.
 
-Click the menu bar icon to show or hide the panel. Right-click it for Start/Stop, Open Inbox Folder, Settings and Quit.
+Click the menu bar icon to show or hide the panel. Right-click it for Start/Stop, Show History, Open Inbox Folder, Settings and Quit.
 
 ### Requirements
 
@@ -98,7 +101,7 @@ scripts/build-app.sh --install  # also copies it to ~/Applications and launches 
 
 The first launch downloads the speech model (about 140 MB for the default) to `~/Library/Application Support/Wakari/Models`. After that it works offline. macOS will ask for microphone access the first time you record.
 
-The app is ad-hoc signed, so macOS may ask for microphone access again after each rebuild.
+The app is ad-hoc signed, so macOS may ask for microphone access again after each rebuild. The first screenshot asks for Screen Recording permission.
 
 ### Transcribing a file
 
@@ -108,16 +111,25 @@ The same binary can transcribe an audio file into the inbox without the UI, whic
 "build/Wakari Capture.app/Contents/MacOS/WakariCapture" --transcribe memo.m4a --topic "Voice memo"
 ```
 
+### Summaries and privacy
+
+Transcription always runs on your Mac. Summaries depend on the provider you pick:
+
+- **Claude** sends the transcript, typed notes, topic and attachment file names (not their contents, and never audio) to the Anthropic API. Default model `claude-opus-5-5`; you can type another in Settings.
+- **Ollama** sends them to an [Ollama](https://ollama.com) server you run, by default `http://localhost:11434` with `llama3.2`, so nothing leaves your machine.
+- **Off** saves captures without summaries. You can still summarize one later from History.
+
 ### Settings
 
 | Setting | Default | Notes |
 |---|---|---|
-| Inbox folder | `~/Wakari/Inbox` | Any folder. Wakari Capture only adds files here. |
+| Inbox folder | `~/Wakari/Inbox` | Any folder. Wakari Capture adds files here and only edits its own (to add summaries). |
 | Model | Whisper Base (English) | Small (English) and Large v3 Turbo (multilingual) are also offered. |
 | Language | English | Only used by multilingual models. |
 | Free memory after | 15 minutes idle | Unloads the model; it reloads on the next recording. |
+| Summaries | Claude | Claude (Anthropic API key, stored in the Keychain), Ollama (local server and model) or Off. |
 
-Environment override for development: `WAKARI_MODELS_DIR` changes where models are stored. Defaults can be overridden at launch, e.g. `--args -inbox.folder /some/path`.
+Environment overrides: `WAKARI_MODELS_DIR` changes where models are stored, and `ANTHROPIC_API_KEY` is used when no key is saved in Settings. Defaults can be overridden at launch, e.g. `--args -inbox.folder /some/path`.
 
 ## Inbox file format
 
@@ -139,6 +151,9 @@ transcription:
   language: "en"
 device: "mac"
 capture_app: "wakari-capture/0.1.0"
+attachments:
+  - "2026-11-30-121827-dictation-pricing-idea.assets/screenshot.png"
+summary_model: "claude-opus-5-5"
 ---
 
 # Pricing idea
@@ -150,6 +165,17 @@ We should try usage based pricing for the consulting offer…
 ## Notes
 
 - follow up next week
+
+## Attachments
+
+- ![screenshot.png](<2026-11-30-121827-dictation-pricing-idea.assets/screenshot.png>)
+
+## Summary
+
+Usage-based pricing could suit the consulting offer.
+
+**Actions**
+- Follow up next week
 ```
 
 | Field | Meaning |
@@ -159,6 +185,8 @@ We should try usage based pricing for the consulting offer…
 | `started` / `ended` | ISO 8601 with the local UTC offset. |
 | `topic` | Present only when you typed one. |
 | `## Notes` | Present only when you typed notes. |
+| `attachments` / `## Attachments` | Present only when files were attached. Paths are relative to the Markdown file; the files live in `<file name>.assets/`. |
+| `summary_model` / `## Summary` | Present once a summary has been generated. The summary is always the last section, and Wakari Capture rewrites the file to add or replace it. |
 
 ## Code layout
 
@@ -166,9 +194,10 @@ It's a Swift package, split so the logic can be shared with an iPhone/iPad app l
 
 | Target | Platforms | What it does |
 |---|---|---|
-| `WakariCore` | any | `Capture` model, Markdown rendering, inbox writer. No UI, no audio. |
+| `WakariCore` | any | `Capture` model, Markdown rendering and parsing, inbox writer and reader. No UI, no audio. |
 | `WakariTranscription` | macOS, iOS | `LiveTranscriber` protocol and the WhisperKit implementation. |
-| `WakariCaptureUI` | macOS, iOS | SwiftUI capture panel, view model and settings. |
+| `WakariSummary` | any | `Summarizer` protocol with Claude (Anthropic API) and Ollama implementations. |
+| `WakariCaptureUI` | macOS, iOS | SwiftUI capture panel, history, view model and settings. |
 | `WakariCaptureMac` | macOS | Menu bar shell: status item, floating panel, global hotkey, settings window. |
 
 ```bash

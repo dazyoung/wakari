@@ -1,38 +1,122 @@
 import SwiftUI
+import UniformTypeIdentifiers
 import WakariCore
 import WakariTranscription
 
-/// The capture panel: live transcript on the left, notes on the right.
-/// Plain SwiftUI so it can be reused on iPhone/iPad (where it would stack vertically).
-public struct CaptureView: View {
-    @ObservedObject var model: CaptureModel
-    var hotkeyLabel: String
-    var reveal: (URL) -> Void
-    var openSettings: () -> Void
+/// What the platform shell provides to the shared views: things SwiftUI can't do portably.
+public struct CaptureShell {
+    public var hotkeyLabel: String
+    public var reveal: (URL) -> Void
+    public var open: (URL) -> Void
+    public var openSettings: () -> Void
+    /// Pick files to attach. nil hides the button.
+    public var addFiles: (() -> Void)?
+    /// Take a screenshot and attach it. nil hides the button.
+    public var takeScreenshot: (() -> Void)?
+    /// Attach an image from the clipboard. nil hides the button.
+    public var pasteImage: (() -> Void)?
 
-    public init(model: CaptureModel, hotkeyLabel: String, reveal: @escaping (URL) -> Void, openSettings: @escaping () -> Void) {
-        self.model = model
+    public init(hotkeyLabel: String, reveal: @escaping (URL) -> Void, open: @escaping (URL) -> Void,
+                openSettings: @escaping () -> Void, addFiles: (() -> Void)? = nil,
+                takeScreenshot: (() -> Void)? = nil, pasteImage: (() -> Void)? = nil) {
         self.hotkeyLabel = hotkeyLabel
         self.reveal = reveal
+        self.open = open
         self.openSettings = openSettings
+        self.addFiles = addFiles
+        self.takeScreenshot = takeScreenshot
+        self.pasteImage = pasteImage
+    }
+}
+
+/// UI state for `CaptureView`. Kept in an ObservableObject the shell owns rather than `@State`,
+/// which also lets the shell switch tabs (e.g. "Show History" from the menu bar).
+@MainActor
+public final class CaptureViewState: ObservableObject {
+    @Published public var tab: CaptureView.Tab = .capture
+    @Published public var historySelection: URL?
+    @Published public var historySearch = ""
+    @Published var isDropTargeted = false
+
+    public init() {}
+}
+
+/// The capture panel: a Capture tab (live transcript beside notes and attachments) and a History tab.
+/// Plain SwiftUI so it can be reused on iPhone/iPad (where it would stack vertically).
+public struct CaptureView: View {
+    public enum Tab: Hashable { case capture, history }
+
+    @ObservedObject var model: CaptureModel
+    var shell: CaptureShell
+    @ObservedObject var state: CaptureViewState
+
+    var hotkeyLabel: String { shell.hotkeyLabel }
+
+    public init(model: CaptureModel, shell: CaptureShell, state: CaptureViewState) {
+        self.model = model
+        self.shell = shell
+        self.state = state
     }
 
     public var body: some View {
+        VStack(spacing: 10) {
+            Picker("", selection: $state.tab) {
+                Text("Capture").tag(Tab.capture)
+                Text("History").tag(Tab.history)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(maxWidth: 260)
+
+            switch state.tab {
+            case .capture: captureTab
+            case .history: HistoryView(model: model, shell: shell, state: state)
+            }
+        }
+        .padding(12)
+        .onChange(of: state.tab) { if state.tab == .history { model.refreshHistory() } }
+    }
+
+    private var captureTab: some View {
         VStack(spacing: 10) {
             header
             ViewThatFits(in: .horizontal) {
                 HStack(alignment: .top, spacing: 10) {
                     transcriptPane.frame(minWidth: 280)
-                    notesPane.frame(minWidth: 220)
+                    VStack(spacing: 10) {
+                        notesPane
+                        attachmentsPane
+                    }
+                    .frame(minWidth: 240)
                 }
                 VStack(spacing: 10) {
                     transcriptPane
                     notesPane
+                    attachmentsPane
                 }
             }
             footer
         }
-        .padding(12)
+        .onDrop(of: [.fileURL], isTargeted: $state.isDropTargeted, perform: handleDrop)
+        .overlay {
+            if state.isDropTargeted {
+                RoundedRectangle(cornerRadius: 8)
+                    .strokeBorder(Color.accentColor, style: StrokeStyle(lineWidth: 2, dash: [6]))
+                    .overlay(Text("Drop to attach").font(.headline).padding(8).background(.regularMaterial, in: Capsule()))
+            }
+        }
+    }
+
+    private func handleDrop(_ providers: [NSItemProvider]) -> Bool {
+        var handled = false
+        for provider in providers where provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
+            handled = true
+            _ = provider.loadObject(ofClass: URL.self) { url, _ in
+                guard let url else { return }
+                Task { @MainActor in model.addAttachment(copying: url) }
+            }
+        }
+        return handled
     }
 
     // MARK: Header
@@ -140,9 +224,43 @@ public struct CaptureView: View {
             TextEditor(text: $model.notes)
                 .font(.body)
                 .scrollContentBackground(.hidden)
-                .frame(minHeight: 180)
+                .frame(minHeight: 110)
         } label: {
             Label("Notes", systemImage: "square.and.pencil")
+        }
+    }
+
+    private var attachmentsPane: some View {
+        GroupBox {
+            VStack(alignment: .leading, spacing: 6) {
+                if model.stagedAttachments.isEmpty {
+                    Text("Drop files here, or add a file or screenshot.")
+                        .font(.caption).foregroundStyle(.secondary)
+                } else {
+                    ScrollView(.horizontal) {
+                        HStack(spacing: 8) {
+                            ForEach(model.stagedAttachments, id: \.self) { url in
+                                AttachmentChip(url: url, onOpen: { shell.open(url) }, onRemove: { model.removeAttachment(url) })
+                            }
+                        }
+                    }
+                }
+                HStack(spacing: 8) {
+                    if let addFiles = shell.addFiles {
+                        Button(action: addFiles) { Label("File…", systemImage: "paperclip") }
+                    }
+                    if let takeScreenshot = shell.takeScreenshot {
+                        Button(action: takeScreenshot) { Label("Screenshot", systemImage: "camera.viewfinder") }
+                    }
+                    if let pasteImage = shell.pasteImage {
+                        Button(action: pasteImage) { Label("Paste", systemImage: "doc.on.clipboard") }
+                    }
+                }
+                .controlSize(.small)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        } label: {
+            Label("Attachments", systemImage: "paperclip")
         }
     }
 
@@ -156,7 +274,15 @@ public struct CaptureView: View {
             } else if let url = model.lastSaved {
                 Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
                 Text("Saved \(url.lastPathComponent)").lineLimit(1).truncationMode(.middle).font(.caption)
-                Button("Show") { reveal(url) }.buttonStyle(.link).font(.caption)
+                if model.summarizing.contains(url) {
+                    ProgressView().controlSize(.mini)
+                    Text("Summarizing…").font(.caption).foregroundStyle(.secondary)
+                }
+                Button("View") {
+                    state.historySelection = url
+                    state.tab = .history
+                }
+                .buttonStyle(.link).font(.caption)
             } else {
                 Text(statusLine).font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
@@ -164,7 +290,7 @@ public struct CaptureView: View {
             if model.isRecording {
                 Button("Discard", role: .destructive, action: model.discard).font(.caption)
             }
-            Button(action: openSettings) { Image(systemName: "gearshape") }
+            Button(action: shell.openSettings) { Image(systemName: "gearshape") }
                 .buttonStyle(.borderless)
                 .help("Settings")
         }

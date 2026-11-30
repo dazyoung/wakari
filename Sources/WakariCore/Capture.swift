@@ -29,6 +29,12 @@ public struct Capture: Codable, Sendable, Equatable {
     public var device: String
     /// e.g. "wakari-capture/0.1.0"
     public var captureApp: String
+    /// Files and screenshots added during the capture, stored next to the Markdown file.
+    public var attachments: [CaptureAttachment]
+    /// Generated summary (Markdown), shown at the end of the file.
+    public var summary: String?
+    /// Which model wrote `summary`, e.g. "claude-opus-5-5" or "ollama/llama3.2".
+    public var summaryModel: String?
 
     public init(
         id: UUID = UUID(),
@@ -42,7 +48,10 @@ public struct Capture: Codable, Sendable, Equatable {
         transcriptionModel: String? = nil,
         language: String? = nil,
         device: String,
-        captureApp: String
+        captureApp: String,
+        attachments: [CaptureAttachment] = [],
+        summary: String? = nil,
+        summaryModel: String? = nil
     ) {
         self.id = id
         self.source = source
@@ -56,6 +65,9 @@ public struct Capture: Codable, Sendable, Equatable {
         self.language = language
         self.device = device
         self.captureApp = captureApp
+        self.attachments = attachments
+        self.summary = summary
+        self.summaryModel = summaryModel
     }
 
     public var duration: TimeInterval { max(0, endedAt.timeIntervalSince(startedAt)) }
@@ -70,5 +82,23 @@ public struct Capture: Codable, Sendable, Equatable {
     public var isEmpty: Bool {
         transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             && notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && attachments.isEmpty
+    }
+}
+
+/// A file kept alongside a capture. `path` is relative to the folder holding the Markdown file,
+/// e.g. `2026-11-30-121106-dictation.assets/screenshot-1.png`.
+public struct CaptureAttachment: Codable, Sendable, Equatable, Hashable {
+    public var path: String
+
+    public init(path: String) {
+        self.path = path
+    }
+
+    public var fileName: String { (path as NSString).lastPathComponent }
+
+    public var isImage: Bool {
+        ["png", "jpg", "jpeg", "gif", "heic", "webp", "tiff", "bmp"]
+            .contains((path as NSString).pathExtension.lowercased())
     }
 }

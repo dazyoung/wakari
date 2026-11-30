@@ -28,6 +28,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var settingsWindow: NSWindow?
     private var hotKey: HotKey?
     private var cancellables: Set<AnyCancellable> = []
+    private let viewState = CaptureViewState()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         setUpStatusItem()
@@ -44,6 +45,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             .store(in: &cancellables)
 
         model.warmUp()
+        model.refreshHistory()
     }
 
     // MARK: Status item
@@ -82,6 +84,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let toggle = NSMenuItem(title: model.isRecording ? "Stop Dictation" : "Start Dictation", action: #selector(menuToggle), keyEquivalent: "")
         toggle.target = self
         menu.addItem(toggle)
+        let history = NSMenuItem(title: "Show History", action: #selector(showHistory), keyEquivalent: "")
+        history.target = self
+        menu.addItem(history)
         let inbox = NSMenuItem(title: "Open Inbox Folder", action: #selector(openInbox), keyEquivalent: "")
         inbox.target = self
         menu.addItem(inbox)
@@ -98,6 +103,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     @objc private func menuToggle() { hotKeyPressed() }
 
+    @objc private func showHistory() {
+        viewState.tab = .history
+        showPanel(activate: true)
+    }
+
     @objc private func openInbox() {
         let folder = settings.inboxFolder
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -108,7 +118,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func setUpPanel() {
         panel = NSPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 640, height: 340),
+            contentRect: NSRect(x: 0, y: 0, width: 780, height: 460),
             styleMask: [.titled, .closable, .resizable, .fullSizeContentView, .nonactivatingPanel],
             backing: .buffered,
             defer: true
@@ -122,16 +132,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         panel.isReleasedWhenClosed = false
         panel.becomesKeyOnlyIfNeeded = true
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        panel.minSize = NSSize(width: 420, height: 260)
+        panel.minSize = NSSize(width: 560, height: 380)
         panel.delegate = self
         panel.setFrameAutosaveName("WakariCapturePanel")
 
-        let view = CaptureView(
-            model: model,
+        let shell = CaptureShell(
             hotkeyLabel: combo.label,
             reveal: { NSWorkspace.shared.activateFileViewerSelecting([$0]) },
-            openSettings: { [weak self] in self?.openSettings() }
+            open: { NSWorkspace.shared.open($0) },
+            openSettings: { [weak self] in self?.openSettings() },
+            addFiles: { [weak self] in self?.chooseFiles() },
+            takeScreenshot: { [weak self] in self?.takeScreenshot() },
+            pasteImage: { [weak self] in self?.pasteFromClipboard() }
         )
+        let view = CaptureView(model: model, shell: shell, state: viewState)
         panel.contentView = NSHostingView(rootView: view)
         if !panel.setFrameUsingName("WakariCapturePanel") {
             positionPanelUnderStatusItem()
@@ -169,9 +183,68 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func hotKeyPressed() {
         if model.phase == .idle {
+            viewState.tab = .capture
             showPanel(activate: false)
         }
         model.toggle()
+    }
+
+    // MARK: Attachments
+
+    private func chooseFiles() {
+        let open = NSOpenPanel()
+        open.allowsMultipleSelection = true
+        open.canChooseDirectories = false
+        open.prompt = "Attach"
+        NSApp.activate(ignoringOtherApps: true)
+        guard open.runModal() == .OK else { return }
+        open.urls.forEach { model.addAttachment(copying: $0) }
+    }
+
+    /// Hides the panel, lets you drag out an area (or press Space for a window), then attaches it.
+    /// macOS asks for Screen Recording permission the first time.
+    private func takeScreenshot() {
+        let wasVisible = panel.isVisible
+        panel.orderOut(nil)
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd-HHmmss"
+        let file = FileManager.default.temporaryDirectory
+            .appendingPathComponent("screenshot-\(formatter.string(from: Date())).png")
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+        process.arguments = ["-i", "-x", file.path]
+        process.terminationHandler = { [weak self] _ in
+            Task { @MainActor in
+                guard let self else { return }
+                if wasVisible { self.showPanel(activate: false) }
+                if FileManager.default.fileExists(atPath: file.path) {
+                    self.model.addAttachment(moving: file)
+                }
+            }
+        }
+        do {
+            try process.run()
+        } catch {
+            if wasVisible { showPanel(activate: false) }
+            model.errorMessage = "Couldn't start a screenshot: \(error.localizedDescription)"
+        }
+    }
+
+    /// Attaches copied files, or a copied image (e.g. from ⌃⇧⌘4) as a PNG.
+    private func pasteFromClipboard() {
+        let pb = NSPasteboard.general
+        if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty {
+            urls.forEach { model.addAttachment(copying: $0) }
+            return
+        }
+        if let image = NSImage(pasteboard: pb), let tiff = image.tiffRepresentation,
+           let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
+            let formatter = DateFormatter()
+            formatter.dateFormat = "yyyy-MM-dd-HHmmss"
+            model.addAttachment(data: png, fileName: "pasted-\(formatter.string(from: Date())).png")
+            return
+        }
+        model.errorMessage = "The clipboard has no image or file to attach."
     }
 
     // MARK: Settings
@@ -192,3 +265,4 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         settingsWindow?.makeKeyAndOrderFront(nil)
     }
 }
+

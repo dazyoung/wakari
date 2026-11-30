@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import WakariCaptureUI
+import WakariSummary
 
 struct SettingsView: View {
     @ObservedObject var settings: CaptureSettings
@@ -39,6 +40,26 @@ struct SettingsView: View {
                 }
                 Text("Models download once to ~/Library/Application Support/Wakari/Models. Audio never leaves this Mac.")
                     .font(.caption).foregroundStyle(.secondary)
+            }
+            Section("Summaries") {
+                Picker("Generate with", selection: $settings.summaryProvider) {
+                    ForEach(SummaryProvider.allCases) { Text($0.label).tag($0) }
+                }
+                switch settings.summaryProvider {
+                case .claude:
+                    SecureField("Anthropic API key", text: $settings.anthropicAPIKey, prompt: Text("sk-ant-…"))
+                    TextField("Model", text: $settings.claudeModel, prompt: Text(ClaudeSummarizer.defaultModel))
+                    Text("The transcript and typed notes are sent to Anthropic to write the summary. Audio and attachments are not. The key is stored in your Keychain.")
+                        .font(.caption).foregroundStyle(.secondary)
+                case .ollama:
+                    TextField("Server", text: $settings.ollamaURL, prompt: Text(OllamaSummarizer.defaultURL.absoluteString))
+                    TextField("Model", text: $settings.ollamaModel, prompt: Text(OllamaSummarizer.defaultModel))
+                    Text("Runs on your own machine with Ollama, so nothing leaves it. Pull the model first, e.g. `ollama pull \(settings.ollamaModel)`.")
+                        .font(.caption).foregroundStyle(.secondary)
+                case .off:
+                    Text("Captures are saved without a summary. You can still summarize one later from History.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
             }
             Section("Shortcut") {
                 LabeledContent("Start / stop dictation", value: hotkeyLabel)

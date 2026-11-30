@@ -1,6 +1,7 @@
 import Combine
 import Foundation
 import WakariCore
+import WakariSummary
 
 /// User settings, stored in UserDefaults.
 @MainActor
@@ -21,7 +22,16 @@ public final class CaptureSettings: ObservableObject {
     /// 0 = keep the model loaded forever.
     @Published public var unloadAfterIdleMinutes: Int { didSet { defaults.set(unloadAfterIdleMinutes, forKey: Keys.unload) } }
 
+    @Published public var summaryProvider: SummaryProvider { didSet { defaults.set(summaryProvider.rawValue, forKey: Keys.summaryProvider) } }
+    @Published public var claudeModel: String { didSet { defaults.set(claudeModel, forKey: Keys.claudeModel) } }
+    @Published public var ollamaURL: String { didSet { defaults.set(ollamaURL, forKey: Keys.ollamaURL) } }
+    @Published public var ollamaModel: String { didSet { defaults.set(ollamaModel, forKey: Keys.ollamaModel) } }
+    /// Kept in the Keychain, not UserDefaults. Falls back to the ANTHROPIC_API_KEY environment variable.
+    @Published public var anthropicAPIKey: String { didSet { Keychain.set(anthropicAPIKey, for: Keys.anthropicKeychainAccount) } }
+
     public let modelsFolder: URL
+    /// Where attachments wait until the capture is saved.
+    public let stagingFolder: URL
 
     public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -35,11 +45,32 @@ public final class CaptureSettings: ObservableObject {
         }
         unloadAfterIdleMinutes = defaults.object(forKey: Keys.unload) as? Int ?? 15
 
+        summaryProvider = defaults.string(forKey: Keys.summaryProvider).flatMap(SummaryProvider.init(rawValue:)) ?? .claude
+        claudeModel = defaults.string(forKey: Keys.claudeModel) ?? ClaudeSummarizer.defaultModel
+        ollamaURL = defaults.string(forKey: Keys.ollamaURL) ?? OllamaSummarizer.defaultURL.absoluteString
+        ollamaModel = defaults.string(forKey: Keys.ollamaModel) ?? OllamaSummarizer.defaultModel
+        anthropicAPIKey = Keychain.get(Keys.anthropicKeychainAccount) ?? ""
+
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         if let override = ProcessInfo.processInfo.environment["WAKARI_MODELS_DIR"], !override.isEmpty {
             modelsFolder = URL(fileURLWithPath: override, isDirectory: true)
         } else {
             modelsFolder = support.appendingPathComponent("Wakari/Models", isDirectory: true)
+        }
+        stagingFolder = support.appendingPathComponent("Wakari/Staging", isDirectory: true)
+    }
+
+    /// The summarizer for the current settings, or nil when summaries are off.
+    public func makeSummarizer() -> Summarizer? {
+        switch summaryProvider {
+        case .off:
+            return nil
+        case .claude:
+            let key = anthropicAPIKey.isEmpty ? (ProcessInfo.processInfo.environment["ANTHROPIC_API_KEY"] ?? "") : anthropicAPIKey
+            return ClaudeSummarizer(apiKey: key, model: claudeModel.isEmpty ? ClaudeSummarizer.defaultModel : claudeModel)
+        case .ollama:
+            let url = URL(string: ollamaURL) ?? OllamaSummarizer.defaultURL
+            return OllamaSummarizer(baseURL: url, model: ollamaModel.isEmpty ? OllamaSummarizer.defaultModel : ollamaModel)
         }
     }
 
@@ -48,5 +79,10 @@ public final class CaptureSettings: ObservableObject {
         static let language = "transcription.language"
         static let inbox = "inbox.folder"
         static let unload = "transcription.unloadAfterIdleMinutes"
+        static let summaryProvider = "summary.provider"
+        static let claudeModel = "summary.claude.model"
+        static let ollamaURL = "summary.ollama.url"
+        static let ollamaModel = "summary.ollama.model"
+        static let anthropicKeychainAccount = "anthropic-api-key"
     }
 }
