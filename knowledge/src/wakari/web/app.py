@@ -103,6 +103,7 @@ def _short(node: Any) -> str:
 def create_app(settings: Settings, models: models_mod.Models | None = None, pool: ConnectionPool | None = None,
                nats_client: Any = None) -> Starlette:
     set_iri_base(settings.iri_base)
+    rdfstore.warm_up()
     base = settings.web_base_path
     models = models or models_mod.build(settings)
     own_pool = pool is None

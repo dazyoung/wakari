@@ -138,3 +138,17 @@ def test_capture_api(settings, models, tmp_path):
     assert cap.front["source"] == "shortcut" and cap.front["device"] == "iphone" and cap.topic == "House"
     assert "plumber about the leak" in cap.sections["Transcript"]
     assert cap.sections["Summary"].startswith("You want to call the plumber")
+
+
+def test_sparql_aggregates(web, loaded):
+    from wakari.web.app import EXAMPLE_QUERIES
+
+    for name, q in EXAMPLE_QUERIES.items():
+        if "REPLACE_ME" in q:
+            continue
+        r = web.post("/wakari/sparql", data={"query": q, "format": "json"})
+        assert r.status_code == 200, (name, r.text)
+    r = web.post("/wakari/sparql", data={"format": "json", "query":
+        "SELECT ?n (COUNT(DISTINCT ?d) AS ?c) WHERE { ?d schema:mentions ?p . ?p schema:name ?n } GROUP BY ?n HAVING (COUNT(?d) > 0) ORDER BY DESC(?c)"})
+    rows = {b["n"]["value"]: int(b["c"]["value"]) for b in r.json()["results"]["bindings"]}
+    assert rows["Priya Shah"] == 1
