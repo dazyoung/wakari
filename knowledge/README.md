@@ -78,6 +78,7 @@ All settings are environment variables (a `_FILE` suffix reads the value from a 
 | `WAKARI_NATS_URL` | `nats://127.0.0.1:4222` | Plus `WAKARI_NATS_USER` / `WAKARI_NATS_PASSWORD` if the server uses auth. |
 | `WAKARI_INBOX_DIR` | unset (watcher off) | Folder of Capture Markdown files. Read only; files are never changed. |
 | `WAKARI_INBOX_POLL_SECONDS` | `10` | |
+| `WAKARI_INBOX_SETTLE_SECONDS` | `45` | A file is published once unchanged this long, so Capture's follow-up summary lands in the same event. Later edits are published as `wakari.capture.updated.v1`. |
 | `WAKARI_BLOB_DIR` | unset (no copies kept) | Where Wakari keeps its own copy of attachments. `/data/blobs` (a volume) in Docker. |
 | `WAKARI_EMBED_PROVIDER` | `ollama` | `ollama`, or `hash` (no model; crude, for testing). |
 | `WAKARI_EMBED_MODEL` | `nomic-embed-text` | |

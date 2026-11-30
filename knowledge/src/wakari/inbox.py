@@ -20,6 +20,9 @@ log = logging.getLogger(__name__)
 
 MAX_INLINE_BYTES = 200_000  # keep events under the bus's 256 KB limit
 CAPTURE_TYPE = "wakari.capture.created.v1"
+CAPTURE_UPDATED_TYPE = "wakari.capture.updated.v1"
+CAPTURE_PREFIX = "wakari.capture."
+SETTLE_SECONDS = 45
 CAPTURE_SOURCE = "/apps/capture"
 
 
@@ -121,7 +124,7 @@ def sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def capture_event(path: Path, inbox_root: Path, data: bytes) -> dict[str, Any]:
+def capture_event(path: Path, inbox_root: Path, data: bytes, updated: bool = False) -> dict[str, Any]:
     """A `wakari.capture.created.v1` CloudEvent for one inbox file.
 
     The Markdown is carried inline (when small enough) so the event in Postgres is a complete
@@ -155,7 +158,7 @@ def capture_event(path: Path, inbox_root: Path, data: bytes) -> dict[str, Any]:
         "specversion": "1.0",
         "id": f"capture-{(cap.capture_id or rel)}-{digest[:16]}",
         "source": CAPTURE_SOURCE,
-        "type": CAPTURE_TYPE,
+        "type": CAPTURE_UPDATED_TYPE if updated else CAPTURE_TYPE,
         "subject": f"capture/{cap.capture_id or rel}",
         "time": when.astimezone(timezone.utc).isoformat().replace("+00:00", "Z"),
         "datacontenttype": "application/json",
@@ -183,8 +186,14 @@ def scan(inbox_root: Path) -> list[Path]:
 Publisher = Callable[[dict[str, Any]], Awaitable[None]]
 
 
-async def watch_once(conn, inbox_root: Path, publish: Publisher) -> int:
-    """Publish events for files that are new or changed since the last scan. Returns how many."""
+async def watch_once(conn, inbox_root: Path, publish: Publisher, settle: float = SETTLE_SECONDS) -> int:
+    """Publish events for files that are new or changed since the last scan. Returns how many.
+
+    A file is only published once it has been unchanged for `settle` seconds. Capture writes a note
+    when recording stops and rewrites it a few seconds later when the summary is added; waiting lets
+    one event carry both. The first event for a file is `capture.created`, later edits are
+    `capture.updated` (same capture id, so the same document is replaced)."""
+    import time
     known = {
         r["path"]: r["sha256"]
         for r in (await (await conn.execute("SELECT path, sha256 FROM inbox_files")).fetchall())
@@ -193,6 +202,8 @@ async def watch_once(conn, inbox_root: Path, publish: Publisher) -> int:
     for path in scan(inbox_root):
         rel = str(path.relative_to(inbox_root))
         try:
+            if settle and time.time() - path.stat().st_mtime < settle:
+                continue  # still being written or about to get its summary
             data = path.read_bytes()
         except OSError as e:  # file vanished or is being written
             log.debug("skip %s: %s", path, e)
@@ -203,7 +214,7 @@ async def watch_once(conn, inbox_root: Path, publish: Publisher) -> int:
         # A file still being written usually fails to parse its front matter; try next round.
         if data.startswith(b"---") and data.count(b"\n---") < 1:
             continue
-        ev = capture_event(path, inbox_root, data)
+        ev = capture_event(path, inbox_root, data, updated=rel in known)
         await publish(ev)
         await conn.execute(
             "INSERT INTO inbox_files (path, sha256) VALUES (%s, %s) "
@@ -215,11 +226,12 @@ async def watch_once(conn, inbox_root: Path, publish: Publisher) -> int:
     return sent
 
 
-async def watch(conn, inbox_root: Path, publish: Publisher, interval: float, stop: asyncio.Event) -> None:
+async def watch(conn, inbox_root: Path, publish: Publisher, interval: float, stop: asyncio.Event,
+                settle: float = SETTLE_SECONDS) -> None:
     log.info("watching inbox %s every %ss", inbox_root, interval)
     while not stop.is_set():
         try:
-            n = await watch_once(conn, inbox_root, publish)
+            n = await watch_once(conn, inbox_root, publish, settle)
             if n:
                 log.info("published %d inbox file(s)", n)
         except Exception:  # keep watching whatever happens

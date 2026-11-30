@@ -120,7 +120,8 @@ async def run(settings: Settings) -> None:
         tasks.append(asyncio.create_task(pipeline.worker(settings, models, stop, on_indexed), name=f"worker-{i}"))
     if settings.inbox_dir:
         wconn = await db.aconnect(settings.database_url)
-        tasks.append(asyncio.create_task(watch(wconn, settings.inbox_dir, publish, settings.inbox_poll_seconds, stop), name="inbox"))
+        tasks.append(asyncio.create_task(watch(wconn, settings.inbox_dir, publish, settings.inbox_poll_seconds, stop,
+                                                      settings.inbox_settle_seconds), name="inbox"))
     else:
         log.info("WAKARI_INBOX_DIR not set; inbox watcher off")
 

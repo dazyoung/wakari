@@ -22,7 +22,7 @@ from psycopg.types.json import Jsonb
 from . import attachments as att_mod
 from . import chunking, db, events, extract, graph
 from .config import Settings
-from .inbox import CAPTURE_TYPE, parse_capture
+from .inbox import CAPTURE_PREFIX, parse_capture
 from .models import Models
 from .vocab import iri, new_id
 
@@ -197,7 +197,7 @@ def handle_generic(ev: dict[str, Any], settings: Settings) -> DocInput:
 
 
 def handler_for(ev_type: str) -> Callable[[dict[str, Any], Settings], DocInput]:
-    if ev_type.startswith(CAPTURE_TYPE.rsplit(".", 1)[0] + "."):
+    if ev_type.startswith(CAPTURE_PREFIX):
         return handle_capture
     return handle_generic
 

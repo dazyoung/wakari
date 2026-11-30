@@ -153,13 +153,26 @@ async def test_inbox_watcher_publishes_new_and_changed(database_url, settings, s
     async def publish(ev):
         sent.append(ev)
 
-    (settings.inbox_dir / "a.md").write_text(sample_text)
+    import os
+    import time
+
+    a = settings.inbox_dir / "a.md"
+    a.write_text(sample_text)
     (settings.inbox_dir / ".hidden.md").write_text(sample_text)
-    assert await watch_once(conn, settings.inbox_dir, publish) == 1
-    assert await watch_once(conn, settings.inbox_dir, publish) == 0
-    (settings.inbox_dir / "a.md").write_text(sample_text + "\n## Summary\n\nx\n")
-    assert await watch_once(conn, settings.inbox_dir, publish) == 1
-    assert sent[0]["id"] != sent[1]["id"]
+    # just written: waits for the file to settle (Capture adds the summary a few seconds later)
+    assert await watch_once(conn, settings.inbox_dir, publish, settle=45) == 0
+    a.write_text(sample_text + "\n## Summary\n\nx\n")
+    old = time.time() - 60
+    os.utime(a, (old, old))
+    assert await watch_once(conn, settings.inbox_dir, publish, settle=45) == 1
+    assert sent[0]["type"] == "wakari.capture.created.v1" and "## Summary" in sent[0]["data"]["markdown"]
+    assert await watch_once(conn, settings.inbox_dir, publish, settle=45) == 0
+    # a later edit (e.g. summary regenerated) is an update of the same capture
+    a.write_text(sample_text + "\n## Summary\n\ny\n")
+    os.utime(a, (old + 1, old + 1))
+    assert await watch_once(conn, settings.inbox_dir, publish, settle=45) == 1
+    assert sent[1]["type"] == "wakari.capture.updated.v1" and sent[0]["id"] != sent[1]["id"]
+    assert sent[1]["data"]["capture_id"] == sent[0]["data"]["capture_id"]
     await conn.close()
 
 
@@ -178,3 +191,17 @@ async def test_older_event_does_not_overwrite_newer(conn, settings, models, samp
     conn.commit()
     assert await pipeline.run_one(conn, settings, models)  # then the older one
     assert "NEWER" in conn.execute("SELECT body FROM documents").fetchone()["body"]
+
+
+async def test_capture_updated_replaces_document(conn, settings, models, sample_text):
+    f = settings.inbox_dir / "a.md"
+    f.write_text(sample_text)
+    pipeline.intake(conn, events.validate(capture_event(f, settings.inbox_dir, f.read_bytes())))
+    assert await pipeline.run_one(conn, settings, models)
+    f.write_text(sample_text + "\n## Summary\n\nUPDATED\n")
+    upd = events.validate(capture_event(f, settings.inbox_dir, f.read_bytes(), updated=True))
+    assert events.subject_for(upd) == "wakari.evt.capture.capture.updated"
+    pipeline.intake(conn, upd)
+    assert await pipeline.run_one(conn, settings, models)
+    docs = conn.execute("SELECT kind, body FROM documents").fetchall()
+    assert len(docs) == 1 and docs[0]["kind"] == "capture" and "UPDATED" in docs[0]["body"]

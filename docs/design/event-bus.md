@@ -188,7 +188,8 @@ read `type` to branch.
 
 | Type | Published by | Notes |
 |---|---|---|
-| `wakari.capture.created.v1` | inbox watcher / Capture | A dictation, meeting or note capture. `data.path` points at the Markdown file in the inbox. |
+| `wakari.capture.created.v1` | inbox watcher / Capture | A dictation, meeting or note capture. `data.path` points at the Markdown file in the inbox. Published once the file has settled (unchanged for 45 s), so a summary Capture appends shortly after recording arrives in the same event. |
+| `wakari.capture.updated.v1` | inbox watcher | A later edit to a capture already published (e.g. a regenerated summary). Same `capture_id`; the core replaces the document. |
 | `wakari.mail.received.v1` | mail importer | Message metadata + body reference. |
 | `wakari.calendar.event.upserted.v1` | calendar importer | Created or changed. |
 | `wakari.calendar.event.deleted.v1` | calendar importer | |
