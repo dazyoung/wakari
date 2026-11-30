@@ -5,6 +5,6 @@
 <p class="meta">Topics marked <em>proposed</em> were suggested by the extractor rather than chosen by you.</p>
 <table class="grid wide">
 <tr><th>Topic</th><th>Documents</th><th></th></tr>
-{% for t in topics %}<tr><td>{{ node_link(t.node, t.label) }}</td><td>{{ t.docs }}</td><td class="meta">{% if t.proposed %}proposed{% endif %}</td></tr>{% endfor %}
+{% for t in topics if t.docs or not t.proposed %}<tr><td>{{ node_link(t.node, t.label) }}</td><td>{{ t.docs }}</td><td class="meta">{% if t.proposed %}proposed{% endif %}</td></tr>{% endfor %}
 </table>
 {% endblock %}

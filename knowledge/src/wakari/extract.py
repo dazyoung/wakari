@@ -40,7 +40,8 @@ SCHEMA = {
 
 SYSTEM = """You file notes in a personal knowledge base. Read the note and return JSON with:
 - topics: 1 to 4 short topic labels (1-3 words, Title Case) the note is about. Prefer labels from the
-  existing list when they fit; propose a new one only when none fits.
+  existing list when they fit; propose a new one only when none fits. Topics are subjects, not the
+  kind of note (never "Dictation", "Note" or "Meeting").
 - people: real people named in the note (not "I", "me", "we", "you", the author, or generic roles
   like "the plumber"). Give each the name as written and a few words on who they are or why they
   are mentioned.
@@ -64,6 +65,9 @@ class Extraction:
     model: str | None = None
 
 
+# Labels that describe the kind of capture, not what it's about.
+_NOT_TOPICS = {"dictation", "dictations", "note", "notes", "meeting", "meetings", "recording", "recordings",
+               "transcript", "transcription", "voice memo", "voice note", "capture", "untitled"}
 _NOT_PEOPLE = {"i", "me", "we", "you", "us", "myself", "author", "the author", "user", "the user", "speaker", "narrator"}
 
 
@@ -114,7 +118,7 @@ def parse(raw: str) -> Extraction:
             continue
         seen.add(name.casefold())
         people.append(Person(name=name, about=_clean(p.get("about"), 200)))
-    topics = [t[:1].upper() + t[1:] for t in strings("topics", 4)]
+    topics = [t[:1].upper() + t[1:] for t in strings("topics", 6) if t.casefold() not in _NOT_TOPICS][:4]
     return Extraction(
         topics=topics,
         people=people[:20],

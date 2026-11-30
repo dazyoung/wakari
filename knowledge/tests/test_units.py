@@ -81,7 +81,7 @@ def test_chunking_splits_long_paragraph():
 
 
 def test_extract_parse_filters_and_dedupes():
-    raw = '```json\n{"topics":["work","Work","pricing"],"people":[{"name":"I","about":""},{"name":"Priya","about":"x"},{"name":"priya","about":"y"},"Sam"],"organizations":["Acme"],"places":["Leeds"]}\n```'
+    raw = '```json\n{"topics":["work","Work","Dictation","pricing"],"people":[{"name":"I","about":""},{"name":"Priya","about":"x"},{"name":"priya","about":"y"},"Sam"],"organizations":["Acme"],"places":["Leeds"]}\n```'
     ex = extract.parse(raw)
     assert ex.topics == ["Work", "Pricing"]
     assert [p.name for p in ex.people] == ["Priya", "Sam"]
