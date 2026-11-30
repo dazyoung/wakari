@@ -256,9 +256,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     @objc private func openSettings() {
         if settingsWindow == nil {
-            let host = NSHostingController(rootView: SettingsView(settings: settings, hotkeyLabel: combo.label) { [weak self] in
-                self?.model.applySettings()
-            })
+            let host = NSHostingController(rootView: SettingsView(
+                settings: settings,
+                hotkeyLabel: combo.label,
+                onChange: { [weak self] in self?.model.applySettings() },
+                onDone: { [weak self] in self?.settingsWindow?.close() }
+            ))
             let window = NSWindow(contentViewController: host)
             window.title = "Wakari Capture Settings · v\(appVersion)"
             window.styleMask = [.titled, .closable, .resizable]

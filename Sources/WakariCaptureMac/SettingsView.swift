@@ -7,8 +7,40 @@ struct SettingsView: View {
     @ObservedObject var settings: CaptureSettings
     var hotkeyLabel: String
     var onChange: () -> Void
+    var onDone: () -> Void
 
     var body: some View {
+        VStack(spacing: 0) {
+            form
+            Divider()
+            footer
+        }
+        // A grouped Form scrolls, so it has no natural height: give it one or the window collapses to its title bar.
+        .frame(minWidth: 480, idealWidth: 520, minHeight: 420, idealHeight: 640)
+    }
+
+    /// There is no Save button: every change is stored immediately. Say so, and confirm each save.
+    private var footer: some View {
+        HStack {
+            TimelineView(.periodic(from: .now, by: 0.5)) { ctx in
+                if let saved = settings.lastSavedAt, ctx.date.timeIntervalSince(saved) < 2.5 {
+                    Label("Saved", systemImage: "checkmark.circle.fill")
+                        .foregroundStyle(.green)
+                } else {
+                    Text("Changes are saved automatically.")
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .font(.callout)
+            Spacer()
+            Button("Done", action: onDone)
+                .keyboardShortcut(.defaultAction)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+    }
+
+    private var form: some View {
         Form {
             Section("Inbox") {
                 LabeledContent("Folder") {
@@ -66,8 +98,6 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        // A grouped Form scrolls, so it has no natural height: give it one or the window collapses to its title bar.
-        .frame(minWidth: 480, idealWidth: 520, minHeight: 420, idealHeight: 640)
         .onChange(of: settings.modelName) { onChange() }
         .onChange(of: settings.language) { onChange() }
     }

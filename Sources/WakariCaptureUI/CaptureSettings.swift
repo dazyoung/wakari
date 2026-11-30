@@ -15,19 +15,24 @@ public final class CaptureSettings: ObservableObject {
 
     private let defaults: UserDefaults
 
-    @Published public var modelName: String { didSet { defaults.set(modelName, forKey: Keys.model) } }
+    @Published public var modelName: String { didSet { defaults.set(modelName, forKey: Keys.model); markSaved() } }
     /// nil = auto-detect (only matters for multilingual models).
-    @Published public var language: String? { didSet { defaults.set(language ?? "", forKey: Keys.language) } }
-    @Published public var inboxFolder: URL { didSet { defaults.set(inboxFolder.path, forKey: Keys.inbox) } }
+    @Published public var language: String? { didSet { defaults.set(language ?? "", forKey: Keys.language); markSaved() } }
+    @Published public var inboxFolder: URL { didSet { defaults.set(inboxFolder.path, forKey: Keys.inbox); markSaved() } }
     /// 0 = keep the model loaded forever.
-    @Published public var unloadAfterIdleMinutes: Int { didSet { defaults.set(unloadAfterIdleMinutes, forKey: Keys.unload) } }
+    @Published public var unloadAfterIdleMinutes: Int { didSet { defaults.set(unloadAfterIdleMinutes, forKey: Keys.unload); markSaved() } }
 
-    @Published public var summaryProvider: SummaryProvider { didSet { defaults.set(summaryProvider.rawValue, forKey: Keys.summaryProvider) } }
-    @Published public var claudeModel: String { didSet { defaults.set(claudeModel, forKey: Keys.claudeModel) } }
-    @Published public var ollamaURL: String { didSet { defaults.set(ollamaURL, forKey: Keys.ollamaURL) } }
-    @Published public var ollamaModel: String { didSet { defaults.set(ollamaModel, forKey: Keys.ollamaModel) } }
+    @Published public var summaryProvider: SummaryProvider { didSet { defaults.set(summaryProvider.rawValue, forKey: Keys.summaryProvider); markSaved() } }
+    @Published public var claudeModel: String { didSet { defaults.set(claudeModel, forKey: Keys.claudeModel); markSaved() } }
+    @Published public var ollamaURL: String { didSet { defaults.set(ollamaURL, forKey: Keys.ollamaURL); markSaved() } }
+    @Published public var ollamaModel: String { didSet { defaults.set(ollamaModel, forKey: Keys.ollamaModel); markSaved() } }
     /// Kept in the Keychain, not UserDefaults. Falls back to the ANTHROPIC_API_KEY environment variable.
-    @Published public var anthropicAPIKey: String { didSet { Keychain.set(anthropicAPIKey, for: Keys.anthropicKeychainAccount) } }
+    @Published public var anthropicAPIKey: String { didSet { Keychain.set(anthropicAPIKey, for: Keys.anthropicKeychainAccount); markSaved() } }
+
+    /// When a setting was last saved. Settings save as soon as they change; the UI shows this.
+    @Published public private(set) var lastSavedAt: Date?
+
+    private func markSaved() { lastSavedAt = Date() }
 
     public let modelsFolder: URL
     /// Where attachments wait until the capture is saved.
