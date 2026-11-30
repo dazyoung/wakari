@@ -48,6 +48,7 @@ class Settings:
 
     inbox_dir: Path | None = None
     inbox_poll_seconds: int = 10
+    inbox_settle_seconds: int = 45
     blob_dir: Path | None = None
 
     # Model layer
@@ -91,6 +92,7 @@ class Settings:
         inbox = _env("WAKARI_INBOX_DIR")
         s.inbox_dir = Path(inbox).expanduser() if inbox else None
         s.inbox_poll_seconds = _int("WAKARI_INBOX_POLL_SECONDS", s.inbox_poll_seconds)
+        s.inbox_settle_seconds = _int("WAKARI_INBOX_SETTLE_SECONDS", s.inbox_settle_seconds)
         blobs = _env("WAKARI_BLOB_DIR")
         s.blob_dir = Path(blobs).expanduser() if blobs else None
 

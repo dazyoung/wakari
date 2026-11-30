@@ -36,7 +36,7 @@ def cmd_import(s: Settings, args) -> int:
     with db.connect(s.database_url) as conn:
         db.migrate(conn)
         for f in files:
-            ev = events.validate(capture_event(f, root, f.read_bytes()))
+            ev = events.validate(capture_event(f, root, f.read_bytes()))  # created; the record de-duplicates
             if pipeline.intake(conn, ev) is not None:
                 queued += 1
     print(f"{len(files)} file(s) found, {queued} new or changed queued")

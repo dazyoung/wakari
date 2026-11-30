@@ -69,6 +69,7 @@ services:
       <<: *wakari-env
       WAKARI_INBOX_DIR: /inbox
       WAKARI_INBOX_POLL_SECONDS: ${WAKARI_INBOX_POLL_SECONDS:-10}
+      WAKARI_INBOX_SETTLE_SECONDS: ${WAKARI_INBOX_SETTLE_SECONDS:-45}
     volumes:
       - ${WAKARI_INBOX_DIR:-./inbox}:/inbox:ro
       # Wakari's own copy of attachments. A named volume, or set WAKARI_BLOB_DIR to a host folder.
