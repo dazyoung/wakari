@@ -36,9 +36,11 @@ KINDS = {
     "person": ("person", [SCHEMA.Person, FOAF.Person]),
     "organization": ("org", [SCHEMA.Organization]),
     "place": ("place", [SCHEMA.Place]),
+    "work": ("work", [SCHEMA.CreativeWork]),
 }
-TYPE_NAMES = {str(SCHEMA.Person): "person", str(SCHEMA.Organization): "organization", str(SCHEMA.Place): "place"}
-KEY_PREFIX = {"person": "P", "organization": "O", "place": "L"}
+TYPE_NAMES = {str(SCHEMA.Person): "person", str(SCHEMA.Organization): "organization", str(SCHEMA.Place): "place",
+              str(SCHEMA.CreativeWork): "work"}
+KEY_PREFIX = {"person": "P", "organization": "O", "place": "L", "work": "W"}
 
 
 def predicate(rel: str) -> URIRef:
@@ -209,7 +211,8 @@ def write_entities(conn, store_graph, doc: URIRef, ex: Extraction, resolver: Res
     resolver.new_aliases = []
     g = store_graph
     wrote = False
-    for kind, items in (("person", ex.people), ("organization", ex.organizations), ("place", ex.places)):
+    for kind, items in (("person", ex.people), ("organization", ex.organizations), ("place", ex.places),
+                        ("work", ex.works)):
         for e in items:
             if kind == "person" and resolver.owner is not None and e.existing == OWNER:
                 continue

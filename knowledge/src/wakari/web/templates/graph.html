@@ -49,6 +49,7 @@
     ['topic', 'Topics', '#1baf7a', '#199e70', true],
     ['org', 'Organisations', '#eda100', '#c98500', true],
     ['place', 'Places', '#e87ba4', '#d55181', true],
+    ['work', 'Books, series, films', '#e34948', '#e66767', true],
     ['attachment', 'Attachments', '#008300', '#0ca30c', true],
     ['chunk', 'Chunks', '#6250d6', '#9085e9', false],
     ['other', 'Other', '#8a8a86', '#8a8a86', true],
@@ -59,7 +60,7 @@
   const surface = css.getPropertyValue('--bg').trim() || '#fbfaf8';
   const line = css.getPropertyValue('--line').trim() || '#e4e2dd';
   const shown = Object.fromEntries(KINDS.map(k => [k[0], k[4]]));
-  const colour = kind => { const k = KINDS.find(x => x[0] === kind) || KINDS[7]; return dark ? k[3] : k[2]; };
+  const colour = kind => { const k = KINDS.find(x => x[0] === kind) || KINDS[KINDS.length - 1]; return dark ? k[3] : k[2]; };
 
   const legend = document.getElementById('legend');
   KINDS.forEach(([kind, label]) => {
@@ -101,7 +102,7 @@
   const cy = cytoscape({ container: cyEl, style, wheelSensitivity: 0.3, minZoom: 0.1, maxZoom: 4 });
   const status = document.getElementById('graph-status');
   const panel = document.getElementById('panel');
-  const REL = new Set(['spouse', 'partner', 'parent of', 'child of', 'sibling', 'relative', 'friend', 'colleague', 'knows',
+  const REL = new Set(['reading', 'finished', 'watching', 'playing', 'interested in', 'created', 'spouse', 'partner', 'parent of', 'child of', 'sibling', 'relative', 'friend', 'colleague', 'knows',
                        'works for', 'member of', 'studies at', 'lives in', 'lived in', 'born in', 'located in']);
 
   // Edge lengths by kind of link: relationships short and tight, note-to-thing links longer.
@@ -155,7 +156,7 @@
   function esc(s) { const d = document.createElement('div'); d.textContent = s == null ? '' : s; return d.innerHTML; }
   function showPanel(n) {
     const d = n.data();
-    const k = d.owner ? 'You' : (KINDS.find(x => x[0] === d.kind) || KINDS[7])[1];
+    const k = d.owner ? 'You' : (KINDS.find(x => x[0] === d.kind) || KINDS[KINDS.length - 1])[1];
     const links = n.connectedEdges().map(e => {
       const other = e.source().id() === d.id ? e.target() : e.source();
       const dir = e.source().id() === d.id ? '→' : '←';

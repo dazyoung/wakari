@@ -13,7 +13,7 @@ down, first match wins, then the built-in defaults below. A rule:
     - app: example-fitness          # app id glob (from source /apps/<id>); omit for any app
       type: "*.workout.completed.*" # event type glob; omit for any type
       tier: log
-      digest: fitness               # log tier: which weekly digest the event rolls into (default: the app id)
+      digest: fitness               # also roll into this weekly digest (any tier; log defaults to the app id)
       digest_tier: index            # what the digest document gets (default index)
       sensitivity: private          # a floor: the event is treated as at least this sensitive
       topic: Health                 # a topic hint for documents made from these events
@@ -95,7 +95,7 @@ class Policy:
                     tier = "log"  # the publisher asked for it not to be filed
                 if r.sensitivity and SENSITIVITY_ORDER[r.sensitivity] > SENSITIVITY_ORDER[sens]:
                     sens = r.sensitivity
-                digest = (r.digest or app) if tier == "log" else None
+                digest = r.digest or (app if tier == "log" else None)
                 return Decision(tier, sens, digest, r.digest_tier, r.topic, rule=f"{self.source}#{i + 1}")
         return Decision("index", sens)
 

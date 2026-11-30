@@ -269,7 +269,10 @@ async def index_document(conn: psycopg.Connection, settings: Settings, models: M
         known = entities.known(conn)
         owner = entities.owner(conn)
         conn.commit()
-        ex = await extract.extract(extractor, doc_in.title, extract_text, labels, known, owner[1] if owner else None)
+        context = (f"This is an event from the owner's app \"{doc_in.app_id}\" ({doc_in.metadata.get('type', '')}): "
+                   "it records the owner's own activity.\n\n") if doc_in.kind == "observation" else ""
+        ex = await extract.extract(extractor, doc_in.title, extract_text, labels, known, owner[1] if owner else None,
+                                   context)
 
     with conn.transaction():
         existing = conn.execute(

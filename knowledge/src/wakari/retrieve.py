@@ -58,18 +58,37 @@ def vector_search(conn: psycopg.Connection, model: str, qvec: list[float], k: in
     return [_hit(r) for r in conn.execute(q, (_vec(qvec), k)).fetchall()]
 
 
+STOPWORDS = set("""a about above after again all am an and any are as at be been before being below between both but
+by can could did do does doing down during each few for from further had has have having he her here hers herself him
+himself his how i if in into is it its itself just me more most my myself no nor not now of off on once only or other
+our ours out over own same she should so some such than that the their theirs them then there these they this those
+through to too under until up very was we were what when where which while who whom why will with would you your
+yours tell show give find know anything something everything""".split())
+
+
+def _terms(query: str) -> list[str]:
+    words = [w.lower() for w in re.findall(r"\w+", query)]
+    return list(dict.fromkeys(w for w in words if w not in STOPWORDS and len(w) > 1))[:12]
+
+
 def keyword_search(conn: psycopg.Connection, query: str, k: int) -> list[Hit]:
+    """Any of the question's content words (prefix match), ranked by how many and how often they occur.
+    A plain AND of every word misses most natural questions ("tell me about the manga I have read")."""
+    terms = _terms(query)
+    if not terms:
+        return []
+    tsq = " | ".join(f"{t}:*" for t in terms)
     rows = conn.execute(
         f"SELECT {_CHUNK_COLS} FROM chunks c JOIN documents d ON d.id = c.document_id, "
-        "websearch_to_tsquery('simple', %s) q WHERE c.tsv @@ q "
+        "to_tsquery('simple', %s) q WHERE c.tsv @@ q "
         "ORDER BY ts_rank_cd(c.tsv, q) DESC, d.created_at DESC NULLS LAST LIMIT %s",
-        (query, k),
+        (tsq, k),
     ).fetchall()
     hits = [_hit(r) for r in rows]
     if hits:
         return hits
     # Fall back to a substring match for short or unusual queries (names, partial words).
-    words = [w for w in re.findall(r"\w+", query) if len(w) > 2][:5]
+    words = [w for w in terms if len(w) > 2][:5]
     if not words:
         return []
     cond = " OR ".join(["c.text ILIKE %s"] * len(words))
@@ -161,7 +180,8 @@ def _context(sources: list[Hit]) -> str:
     for i, h in enumerate(sources, 1):
         when = h.created_at.strftime("%Y-%m-%d %H:%M") if h.created_at else "unknown date"
         where = f", attachment {h.attachment}" if h.attachment else ""
-        parts.append(f"[{i}] {h.title or 'Untitled'} ({when}{where})\n{h.text}")
+        kind = {"capture": "note", "observation": "app event", "digest": "weekly digest"}.get(h.kind, h.kind)
+        parts.append(f"[{i}] {h.title or 'Untitled'} ({kind}, {when}{where})\n{h.text}")
     return "\n\n".join(parts)
 
 
@@ -172,20 +192,26 @@ async def answer(conn: psycopg.Connection, models: Models, question: str, k: int
     sources = seeds + [h for h in extra if h.chunk_id not in seen]
     conn.commit()
 
-    # Private notes may only go to a local model.
+    # Private notes may only go to a local model. When the best match is private, answer locally;
+    # otherwise leave the private sources out and let the main model answer from the rest.
     model: ChatModel | None = models.chat
     withheld = 0
-    if model is not None and not model.local:
-        if any(h.sensitivity == "private" for h in sources):
-            if models.local_chat is not None:
-                model = models.local_chat
-            else:
-                withheld = sum(1 for h in sources if h.sensitivity == "private")
-                sources = [h for h in sources if h.sensitivity != "private"]
+    if model is not None and not model.local and any(h.sensitivity == "private" for h in sources):
+        if sources[0].sensitivity == "private" and models.local_chat is not None:
+            model = models.local_chat
+        else:
+            withheld = sum(1 for h in sources if h.sensitivity == "private")
+            sources = [h for h in sources if h.sensitivity != "private"]
     if model is None:
         return Answer(question, "No chat model is configured, so here are the most relevant notes.", sources, None)
     if not sources:
         return Answer(question, "I couldn't find anything in your notes about that.", [], model.name)
-    prompt = f"Sources:\n\n{_context(sources)}\n\nQuestion: {question}"
+    from .entities import owner
+
+    me = owner(conn)
+    conn.commit()
+    who = f"The notes belong to {me[1]}; \"I\" and \"me\" in the notes and the question mean {me[1]}. " if me else ""
+    who += "Sources from apps are the owner's own activity (things they added, read, practised or did).\n\n"
+    prompt = f"{who}Sources:\n\n{_context(sources)}\n\nQuestion: {question}"
     text = await model.complete(ANSWER_SYSTEM, prompt, max_tokens=1500)
     return Answer(question, text.strip(), sources, model.name, withheld)

@@ -146,7 +146,7 @@ def create_app(settings: Settings, models: models_mod.Models | None = None, pool
         if parts:
             kind, ident = parts
             target = {"doc": "/doc/", "topic": "/topic/", "person": "/entity/person/", "org": "/entity/org/",
-                      "place": "/entity/place/", "chunk": "/chunk/", "attachment": "/attachment/"}.get(kind)
+                      "place": "/entity/place/", "work": "/entity/work/", "chunk": "/chunk/", "attachment": "/attachment/"}.get(kind)
             if target:
                 return Markup('<a href="{}">{}</a>').format(url(target + ident), text)
         return Markup("<span>{}</span>").format(text)
@@ -408,13 +408,14 @@ def create_app(settings: Settings, models: models_mod.Models | None = None, pool
 
     async def people(request: Request):
         def run(conn):
-            return (q_entities(conn, SCHEMA.Person), q_entities(conn, SCHEMA.Organization), q_entities(conn, SCHEMA.Place))
-        ppl, orgs, places = await db(run)
-        return page("people.html", request, people=ppl, orgs=orgs, places=places)
+            return (q_entities(conn, SCHEMA.Person), q_entities(conn, SCHEMA.Organization), q_entities(conn, SCHEMA.Place),
+                    q_entities(conn, SCHEMA.CreativeWork))
+        ppl, orgs, places, works = await db(run)
+        return page("people.html", request, people=ppl, orgs=orgs, places=places, works=works)
 
     async def entity(request: Request):
         kind = request.path_params["kind"]
-        if kind not in {"person", "org", "place"}:
+        if kind not in {"person", "org", "place", "work"}:
             return page("notfound.html", request, what="page")
         node = iri(kind, request.path_params["id"])
 
@@ -434,7 +435,7 @@ def create_app(settings: Settings, models: models_mod.Models | None = None, pool
         label, props, docs, rel_topics, rel_people, history = await db(run)
         if label is None:
             return page("notfound.html", request, what=kind)
-        title = {"person": "Person", "org": "Organisation", "place": "Place"}[kind]
+        title = {"person": "Person", "org": "Organisation", "place": "Place", "work": "Book, series or film"}[kind]
         is_owner = any(str(p) == str(PREFIXES["wk"].isOwner) for p, _ in props)
         return page("entity.html", request, kind=("You" if is_owner else title), label=label, node=node, props=props,
                     docs=docs, rel_topics=rel_topics, rel_people=rel_people, short=_short, history=history)
