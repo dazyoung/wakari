@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% from "_doclist.html" import hitlist %}
+{% block title %}{{ q or 'Ask' }} · {{ site_title }}{% endblock %}
+{% block content %}
+<form action="{{ url('/ask') }}" method="get" class="big" onsubmit="this.querySelector('button').textContent='Thinking…'">
+  <input name="q" value="{{ q }}" placeholder="Ask a question about your notes" autofocus>
+  <button>Ask</button>
+</form>
+{% if error %}<p class="error">{{ error }}</p>{% endif %}
+{% if result %}
+  <article class="answer">
+    {{ answer_html }}
+    <p class="meta">Answered by {{ result.model or 'no model' }} from {{ result.sources|length }} source{{ '' if result.sources|length == 1 else 's' }}{% if result.withheld_private %}; {{ result.withheld_private }} private note(s) were not sent to a cloud model{% endif %}.</p>
+  </article>
+  <h2>Sources</h2>
+  {{ hitlist(result.sources) }}
+{% endif %}
+{% endblock %}

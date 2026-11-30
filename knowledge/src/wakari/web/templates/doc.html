@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block title %}{{ d.title or 'Document' }} · {{ site_title }}{% endblock %}
+{% block content %}
+<article class="doc">
+  <h1>{{ d.title or 'Untitled' }}</h1>
+  <p class="meta">{{ d.kind }} · {{ fmt_date(d.created_at) }} · {{ d.sensitivity }}{% if d.metadata.inbox_path %} · {{ d.metadata.inbox_path }}{% endif %}</p>
+  {% if links %}
+  <ul class="chips">{% for l in links %}<li><span class="rel">{{ l.rel }}</span> {{ node_link(l.node, l.label) }}</li>{% endfor %}</ul>
+  {% endif %}
+  <div class="body">{{ md(d.body) }}</div>
+  {% if attachments %}
+  <h2>Attachments</h2>
+  <ul class="attachments">
+  {% for a in attachments %}
+    <li id="att-{{ a.id }}">
+      {% if a.blob_path %}<a href="{{ url('/attachment/' ~ a.id) }}">{{ a.name }}</a>{% else %}{{ a.name }}{% endif %}
+      <span class="meta">{{ a.mediatype }}{% if a.bytes %} · {{ (a.bytes / 1024) | round(1) }} KB{% endif %}
+        {% if a.text_len %} · {{ a.text_len }} characters of text ({{ a.extract_method }}){% endif %}
+        {% if a.error %} · <span class="warn">{{ a.error }}</span>{% endif %}</span>
+      {% if a.blob_path and a.mediatype and a.mediatype.startswith('image/') %}
+        <a href="{{ url('/attachment/' ~ a.id) }}"><img class="thumb" src="{{ url('/attachment/' ~ a.id) }}" alt="{{ a.name }}"></a>
+      {% endif %}
+      {% if a.preview %}<p class="preview">{{ a.preview }}</p>{% endif %}
+    </li>
+  {% endfor %}
+  </ul>
+  {% endif %}
+</article>
+<details>
+  <summary>{{ chunks|length }} chunk{{ '' if chunks|length == 1 else 's' }}</summary>
+  {% for c in chunks %}<div class="chunk" id="chunk-{{ c.id }}"><span class="meta">#{{ c.position }} · {{ c.id }}</span><p>{{ c.text }}</p></div>{% endfor %}
+</details>
+<details>
+  <summary>Triples about this document ({{ facts|length }})</summary>
+  <table class="grid"><tr><th>Predicate</th><th>Object</th><th>Graph</th></tr>
+  {% for p, o, g in facts %}<tr><td>{{ short(p) }}</td><td>{{ node_link(o) }}</td><td class="meta">{{ g }}</td></tr>{% endfor %}
+  </table>
+</details>
+<details>
+  <summary>Provenance ({{ prov|length }} run{{ '' if prov|length == 1 else 's' }})</summary>
+  <table class="grid"><tr><th>Graph</th><th>Extractor</th><th>Model</th><th>When</th></tr>
+  {% for r in prov %}<tr><td class="meta">{{ r.g }}</td><td>{{ r.extractor }}</td><td>{{ r.model or '' }}</td><td>{{ r.when }}</td></tr>{% endfor %}
+  </table>
+</details>
+{% endblock %}

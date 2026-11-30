@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}People · {{ site_title }}{% endblock %}
+{% block content %}
+<h1>People</h1>
+{% macro table(rows, empty) %}
+<table class="grid wide"><tr><th>Name</th><th>Mentioned in</th></tr>
+{% for p in rows %}<tr><td>{{ node_link(p.node, p.name) }}</td><td>{{ p.docs }}</td></tr>{% else %}<tr><td colspan="2" class="empty">{{ empty }}</td></tr>{% endfor %}
+</table>
+{% endmacro %}
+{{ table(people, 'No people mentioned yet.') }}
+{% if orgs %}<h2>Organisations</h2>{{ table(orgs, '') }}{% endif %}
+{% if places %}<h2>Places</h2>{{ table(places, '') }}{% endif %}
+{% endblock %}

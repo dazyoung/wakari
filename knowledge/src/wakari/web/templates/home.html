@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% from "_doclist.html" import doclist %}
+{% block content %}
+<section class="hero">
+  <form action="{{ url('/ask') }}" method="get" class="big">
+    <input name="q" placeholder="Ask your notes a question…" autofocus>
+    <button>Ask</button>
+  </form>
+  <form action="{{ url('/search') }}" method="get" class="small">
+    <input name="q" placeholder="Or search for words, names, topics">
+    <button>Search</button>
+  </form>
+  <p class="meta">{{ counts.docs }} documents · {{ counts.chunks }} chunks · {{ counts.triples }} triples
+    {% if counts.pending %} · {{ counts.pending }} being processed{% endif %}
+    {% if counts.failed %} · <span class="warn">{{ counts.failed }} failed</span>{% endif %}
+    · embeddings: {{ embed }} · answers: {{ chat or 'off' }}</p>
+</section>
+<div class="cols">
+  <section>
+    <h2>Recent</h2>
+    {{ doclist(recent) }}
+  </section>
+  <aside>
+    <h2>Topics</h2>
+    <ul class="chips">{% for t in topics if t.docs %}<li>{{ node_link(t.node, t.label) }} <span class="n">{{ t.docs }}</span></li>{% endfor %}</ul>
+    <h2>People</h2>
+    <ul class="chips">{% for p in people %}<li>{{ node_link(p.node, p.name) }} <span class="n">{{ p.docs }}</span></li>{% else %}<li class="empty">No people yet.</li>{% endfor %}</ul>
+  </aside>
+</div>
+{% endblock %}

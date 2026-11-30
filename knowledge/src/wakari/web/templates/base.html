@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}{{ site_title }}{% endblock %}</title>
+<link rel="stylesheet" href="{{ url('/static/style.css') }}">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="{{ url('/') }}">{{ site_title }}</a>
+  <nav>
+    <a href="{{ url('/search') }}">Search</a>
+    <a href="{{ url('/ask') }}">Ask</a>
+    <a href="{{ url('/topics') }}">Topics</a>
+    <a href="{{ url('/people') }}">People</a>
+    <a href="{{ url('/sparql') }}">SPARQL</a>
+  </nav>
+</header>
+<main>
+{% block content %}{% endblock %}
+</main>
+</body>
+</html>

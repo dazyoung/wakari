@@ -3,3 +3,13 @@ build/
 .swiftpm/
 *.xcodeproj/xcuserdata/
 .DS_Store
+
+# Local configuration
+.env
+/inbox/
+
+# Python
+__pycache__/
+.venv/
+.pytest_cache/
+*.egg-info/

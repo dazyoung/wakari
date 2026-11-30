@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}SPARQL · {{ site_title }}{% endblock %}
+{% block content %}
+<h1>SPARQL</h1>
+<form method="post" action="{{ url('/sparql') }}" class="sparql">
+  <textarea name="query" rows="12" spellcheck="false">{{ query }}</textarea>
+  <div class="row">
+    <button>Run</button>
+    <select onchange="if(this.value){this.form.query.value=this.value}">
+      <option value="">Examples…</option>
+      {% for name, q in examples.items() %}<option value="{{ q }}">{{ name }}</option>{% endfor %}
+    </select>
+    <details class="inline"><summary>Prefixes (added for you)</summary><pre>{{ prefixes }}</pre></details>
+  </div>
+</form>
+{% if error %}<p class="error">{{ error }}</p>{% endif %}
+{% if result %}
+  {% if result.type == 'SELECT' %}
+    <p class="meta">{{ result.rows|length }} row{{ '' if result.rows|length == 1 else 's' }}{% if result.truncated %} (truncated){% endif %}</p>
+    <table class="grid wide"><tr>{% for v in result.vars %}<th>{{ v }}</th>{% endfor %}</tr>
+    {% for row in result.rows %}<tr>{% for val in row %}<td>{% if val is not none %}{{ node_link(val) }}{% endif %}</td>{% endfor %}</tr>{% endfor %}
+    </table>
+  {% elif result.type == 'ASK' %}
+    <p class="answer">{{ 'Yes' if result.ask else 'No' }}</p>
+  {% else %}
+    <table class="grid wide">{% for s, p, o in result.triples %}<tr><td>{{ node_link(s) }}</td><td>{{ node_link(p) }}</td><td>{{ node_link(o) }}</td></tr>{% endfor %}</table>
+  {% endif %}
+{% endif %}
+<p class="meta">Read-only. Also available as JSON: <code>POST {{ url('/sparql') }}</code> with <code>query=…&amp;format=json</code>.</p>
+{% endblock %}
