@@ -12,7 +12,7 @@ from rdflib.namespace import DCTERMS, PROV, RDF, SKOS
 from ..rdfstore import decode, encode
 from ..vocab import PREFIXES, SCHEMA, WK, iri_parts
 
-TYPES = ["doc", "person", "topic", "org", "place", "attachment", "chunk", "other"]
+TYPES = ["doc", "person", "topic", "org", "place", "work", "attachment", "chunk", "other"]
 LABEL_PREDICATES = [SKOS.prefLabel, SCHEMA.name, DCTERMS.title]
 EDGE_LABELS = {
     str(SCHEMA.mentions): "mentions",
@@ -31,7 +31,7 @@ OVERVIEW_PREDICATES = [SCHEMA.mentions, DCTERMS.subject, SCHEMA.associatedMedia,
 # Edges never drawn when expanding a node (bookkeeping, not knowledge).
 HIDDEN_PREDICATES = {str(RDF.type), str(SKOS.inScheme), str(PROV.wasGeneratedBy)}
 PAGES = {"doc": "/doc/", "topic": "/topic/", "person": "/entity/person/", "org": "/entity/org/",
-         "place": "/entity/place/", "attachment": "/attachment/", "chunk": "/chunk/"}
+         "place": "/entity/place/", "work": "/entity/work/", "attachment": "/attachment/", "chunk": "/chunk/"}
 
 
 def kind_of(node: str) -> str:
@@ -134,7 +134,7 @@ def overview(conn: psycopg.Connection, base: str, limit_docs: int = 200, topic: 
     # Relationships between the people, places and organisations on screen (spouse, lives in, …).
     from ..entities import RELATION_PREDICATES
 
-    ents = list({t[2] for t in triples if kind_of(t[2]) in ("person", "org", "place")})
+    ents = list({t[2] for t in triples if kind_of(t[2]) in ("person", "org", "place", "work")})
     if ents:
         rel_rows = conn.execute(
             "SELECT DISTINCT s, p, o FROM quads WHERE s = ANY(%s) AND p = ANY(%s) AND left(o, 1) = '<'",

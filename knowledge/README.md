@@ -147,8 +147,8 @@ re-read when it changes, and `wakari policy` shows what is in effect.
 - app: example-fitness
   type: "*.record.set.*"       # personal records: into the graph
   tier: extract
-- app: example-fitness           # everything else from this app: weekly digest only
-  tier: log
+- app: example-fitness           # everything else: searchable now, plus a weekly digest
+  tier: index
   digest: fitness
   sensitivity: private           # treat as at least private: local models only
   topic: Health
@@ -156,7 +156,7 @@ re-read when it changes, and `wakari policy` shows what is in effect.
   tier: ignore
 ```
 
-`log`-tier events roll up into one document per app, digest group and ISO week
+Events with a `digest` group (any tier; `log` defaults to the app id) also roll up into one document per app, digest group and ISO week
 (`digest:<app>:<group>:<week>`), built once the week ends (in `WAKARI_TIMEZONE`, default UTC) and
 rebuilt if late events arrive. It lists each event's `text` by day with its `url` as a link back, and
 is indexed (or extracted with `digest_tier: extract`). `wakari digest --now` builds the current week

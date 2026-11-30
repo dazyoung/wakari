@@ -1,4 +1,4 @@
-"""Weekly digests: log-tier events rolled into one document per app, digest group and ISO week.
+"""Weekly digests: events with a digest group rolled into one document per app, group and ISO week.
 
 Busy activity (workouts, practice days, chapters read) is worth remembering as a week, not as
 hundreds of separate documents. Each digest is an ordinary document with a stable key
@@ -45,7 +45,7 @@ def due(conn: psycopg.Connection, settings: Settings, include_current: bool = Fa
         SELECT substr(e.source, 7) AS app, e.digest,
                to_char(coalesce(e.time, e.received_at) AT TIME ZONE %(tz)s, 'IYYY-"W"IW') AS week,
                count(*) AS n, max(e.pk) AS last_pk
-        FROM events e WHERE e.tier = 'log' AND e.digest IS NOT NULL
+        FROM events e WHERE e.digest IS NOT NULL AND e.tier <> 'ignore'
         GROUP BY 1, 2, 3
         """,
         {"tz": tz},
@@ -92,7 +92,7 @@ async def build(conn: psycopg.Connection, settings: Settings, models: Models, ap
     tz = ZoneInfo(settings.timezone)
     start, end = _week_bounds(week, tz)
     rows = conn.execute(
-        "SELECT pk, received_at, envelope FROM events WHERE tier = 'log' AND digest = %s AND source = %s "
+        "SELECT pk, received_at, envelope FROM events WHERE digest = %s AND source = %s "
         "AND coalesce(time, received_at) >= %s AND coalesce(time, received_at) < %s ORDER BY coalesce(time, received_at), pk",
         (group, f"/apps/{app}", start, end),
     ).fetchall()

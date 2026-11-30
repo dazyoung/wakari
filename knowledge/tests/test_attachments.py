@@ -66,7 +66,7 @@ def test_grounded_drops_invented_names():
     ex = extract.grounded(ex, "Priya thought Acme might go for it.")
     assert [p.name for p in ex.people] == ["Priya Shah"]
     assert [o.name for o in ex.organizations] == ["Acme Ltd"]
-    assert [p.name for p in ex.places] == ["Chrissy's"]  # matched to a known entity: kept
+    assert ex.places == []  # even "matched" to a known entity, a name not in the text is dropped
 
 
 NOTE = SAMPLE.replace('capture_app: "wakari-capture/0.1.0"\n', '''capture_app: "wakari-capture/0.1.0"

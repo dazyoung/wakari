@@ -106,3 +106,52 @@ def test_bus_page_shows_policy(conn, settings, models):
         r = c.get("/bus", params={"view": "record"})
     pool.close()
     assert "Ingest policy" in r.text and "someone-new" in r.text and "open in app" not in r.text
+
+
+async def test_app_events_searchable_linked_and_answered(conn, settings, models, tmp_path):
+    """The manga case: an indexed+digested app event is searchable at once, extraction ties it to
+    the owner, and an unrelated private source doesn't push the answer off the main model."""
+    from wakari import entities, rdfstore, retrieve
+    from wakari.models import Models
+    from wakari.vocab import SPARQL_PREFIXES
+
+    from conftest import FakeChat
+
+    settings.owner_name = "Sam Lee"
+    settings.config_dir = tmp_path / "cfg"
+    settings.config_dir.mkdir()
+    (settings.config_dir / "ingest.yaml").write_text(
+        "- app: example-manga\n  type: '*.chapters.read.*'\n  tier: extract\n  digest: reading\n"
+        "- app: example-fitness\n  tier: index\n  sensitivity: private\n")
+    cloud = FakeChat(extraction={
+        "topics": ["Manga"], "people": [], "organizations": [], "places": [],
+        "works": [{"name": "The Shiunji Family Children", "existing": "", "about": "manga series"}],
+        "relations": [{"subject": "OWNER", "relation": "reading", "object": "The Shiunji Family Children"}],
+        "corrections": []}, answer="You read chapters 1-4 of The Shiunji Family Children [1].")
+    cloud.local = False
+    local = FakeChat(answer="local answer")
+    models = Models(embedder=models.embedder, chat=cloud, extractor=cloud, local_chat=local)
+    pol = policy_mod.load(settings.config_dir)
+    pipeline.intake(conn, ev("example-manga", "org.example.manga.chapters.read.v1",
+                             "Read ch. 1-4 of The Shiunji Family Children"), pol)
+    pipeline.intake(conn, ev("example-fitness", "org.example.fitness.streak.reached.v1", "Language: 7-day streak"), pol)
+    while await pipeline.run_one(conn, settings, models):
+        pass
+    conn.commit()
+    assert conn.execute("SELECT digest FROM events WHERE source = '/apps/example-manga'").fetchone()["digest"] == "reading"
+    assert "owner's app" in cloud.prompts[0]  # the extractor is told it's the owner's own activity
+
+    me, _ = entities.owner(conn)
+    ds = rdfstore.dataset(conn)
+    rows = list(ds.query(SPARQL_PREFIXES + f"SELECT ?n WHERE {{ <{me}> wk:reads ?w . ?w a schema:CreativeWork ; schema:name ?n }}"))
+    assert [str(r.n) for r in rows] == ["The Shiunji Family Children"]
+
+    hits = await retrieve.search(conn, models.embedder, "tell me about the manga i have read", 5)
+    assert hits and "Shiunji" in hits[0].text and "keyword" in hits[0].via
+    ans = await retrieve.answer(conn, models, "tell me about the manga i have read")
+    assert ans.model == cloud.name and "Shiunji" in ans.text
+    assert all(h.sensitivity != "private" for h in ans.sources)
+    assert "The notes belong to Sam Lee" in cloud.prompts[-1] and "app event" in cloud.prompts[-1]
+    # a question whose best match is private is answered locally
+    ans2 = await retrieve.answer(conn, models, "language streak")
+    assert ans2.model == local.name
