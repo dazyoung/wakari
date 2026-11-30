@@ -2,7 +2,10 @@
 
 Wakari is a local-first "second brain": tools that capture what you say, hear and think, keep it on your own machine, and make it searchable later.
 
-This repository currently contains the first piece, **Wakari Capture**.
+This repository contains **Wakari Capture** (Swift, macOS) and the **knowledge core** (Python), which
+ingests captures and events into Postgres and serves an explorer for search, cited answers, topics,
+people and SPARQL. Quick start for the knowledge core: `docker compose up -d`, then open
+`http://127.0.0.1:8476/`. Details in [knowledge/README.md](knowledge/README.md).
 
 ## Architecture
 
@@ -57,11 +60,11 @@ flowchart LR
 | **Wakari Capture** | Dictation (and later meetings) transcribed on-device with Whisper, saved as Markdown in an inbox folder. Swift, so code is shared with the iPhone/iPad app later. | Built (macOS) | [below](#wakari-capture-macos) |
 | **Inbox** | A plain folder of Markdown files. Capture never talks to the network; an inbox watcher turns new files into events. | Built | [format](#inbox-file-format) |
 | **Connectors** | Importers for Gmail, Google Calendar, Google Drive and local folders, publishing events for new or changed items. | Planned | |
-| **Event bus** | NATS with JetStream on `localhost`. Every message is a CloudEvent; subjects are `wakari.evt.<app>.<entity>.<verb>`. A small Python HTTP gateway lets any app publish with a `curl`. Holds a 30-day buffer so nothing is lost while a subscriber is offline. | Designed | [event-bus.md](docs/design/event-bus.md), [deploy/bus](deploy/bus) |
-| **Knowledge core** | Python service. Saves every event, then chunks and embeds text, extracts people, places, topics and relationships, and files each item under topics (e.g. work, home, family, holidays). | Designed | [knowledge-store.md](docs/design/knowledge-store.md) |
-| **Storage** | One PostgreSQL database: the raw event log, documents, text chunks with pgvector embeddings, and the knowledge graph as RDF triples (schema.org, FOAF, SKOS, Dublin Core, PROV-O), queried with SPARQL through rdflib. One thing to back up. | Designed | [knowledge-store.md](docs/design/knowledge-store.md) |
-| **Model layer** | One interface over Claude (API) and local models through Ollama, switchable per task. Anything marked `private` only ever goes to a local model. | Planned | |
-| **Retrieval** | GraphRAG: vector and keyword search find relevant chunks, then the graph pulls in the people, topics and events connected to them. Answers cite their sources. | Designed | [knowledge-store.md §7](docs/design/knowledge-store.md#7-reading-graphrag-retrieval) |
+| **Event bus** | NATS with JetStream on `localhost`. Every message is a CloudEvent; subjects are `wakari.evt.<app>.<entity>.<verb>`. A small Python HTTP gateway lets any app publish with a `curl`. Holds a 30-day buffer so nothing is lost while a subscriber is offline. | Built | [event-bus.md](docs/design/event-bus.md), [deploy/bus](deploy/bus) |
+| **Knowledge core** | Python service. Saves every event, then chunks and embeds text, extracts people, places, topics and relationships, and files each item under topics (e.g. work, home, family, holidays). | Built (first version) | [knowledge/](knowledge/README.md), [knowledge-store.md](docs/design/knowledge-store.md) |
+| **Storage** | One PostgreSQL database: the raw event log, documents, text chunks with pgvector embeddings, and the knowledge graph as RDF triples (schema.org, FOAF, SKOS, Dublin Core, PROV-O), queried with SPARQL through rdflib. One thing to back up. | Built | [knowledge-store.md](docs/design/knowledge-store.md) |
+| **Model layer** | One interface over Claude (API) and local models through Ollama, switchable per task. Anything marked `private` only ever goes to a local model. | Built | |
+| **Retrieval** | GraphRAG: vector and keyword search find relevant chunks, then the graph pulls in the people, topics and events connected to them. Answers cite their sources. | Built (first version) | [knowledge-store.md §7](docs/design/knowledge-store.md#7-reading-graphrag-retrieval) |
 
 ### Principles
 
@@ -221,7 +224,7 @@ Not built yet:
 
 - iPhone / iPad capture app reusing `WakariCaptureUI`
 - Meeting capture (Zoom, Meet, Teams) from system audio, as a second audio source behind `LiveTranscriber`
-- The knowledge core that ingests the inbox (search, embeddings)
+- Knowledge core: connectors (mail, calendar, files), people profiles, entity merging, user edits to the graph
 
 ## License
 

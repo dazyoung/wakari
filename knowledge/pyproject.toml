@@ -1,0 +1,45 @@
+[project]
+name = "wakari"
+version = "0.1.0"
+description = "Wakari knowledge core: ingest captures and events into Postgres (pgvector + RDF), search, ask and explore."
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.12"
+dependencies = [
+  "psycopg[binary,pool]>=3.2",
+  "rdflib>=7.1",
+  "nats-py>=2.9",
+  "starlette>=0.40",
+  "uvicorn>=0.30",
+  "jinja2>=3.1",
+  "httpx>=0.27",
+  "python-ulid>=3.0",
+  "pyyaml>=6.0",
+  "anthropic>=0.70",
+  "markdown-it-py>=3.0",
+  "python-multipart>=0.0.9",
+  "pypdf>=5.0",
+  "python-docx>=1.1",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "pytest-asyncio>=0.24", "pillow>=10"]
+
+[project.scripts]
+wakari = "wakari.cli:main"
+wakari-core = "wakari.core:main"
+wakari-gateway = "wakari.gateway:main"
+wakari-web = "wakari.web.app:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/wakari"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+filterwarnings = ["ignore::DeprecationWarning:rdflib.*", "ignore:Code. _mock_name:UserWarning"]

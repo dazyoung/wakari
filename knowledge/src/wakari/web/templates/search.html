@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% from "_doclist.html" import hitlist %}
+{% block title %}{{ q or 'Search' }} · {{ site_title }}{% endblock %}
+{% block content %}
+<form action="{{ url('/search') }}" method="get" class="big">
+  <input name="q" value="{{ q }}" placeholder="Search your notes" autofocus>
+  <button>Search</button>
+</form>
+{% if q %}
+  <p class="meta">{{ hits|length }} result{{ '' if hits|length == 1 else 's' }} · <a href="{{ url('/ask') }}?q={{ q|urlencode }}">Ask this as a question</a></p>
+  {{ hitlist(hits) }}
+{% endif %}
+{% endblock %}

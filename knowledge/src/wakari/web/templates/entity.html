@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% from "_doclist.html" import doclist %}
+{% block title %}{{ label }} · {{ site_title }}{% endblock %}
+{% block content %}
+<h1>{{ label }} <span class="kind">{{ kind }}</span></h1>
+<p class="meta">{{ node }}</p>
+<div class="cols">
+  <section>
+    <h2>{{ docs|length }} document{{ '' if docs|length == 1 else 's' }}</h2>
+    {{ doclist(docs) }}
+  </section>
+  <aside>
+    {% if rel_people %}<h2>People</h2>
+    <ul class="chips">{% for p in rel_people %}<li>{{ node_link(p.node, p.label) }} <span class="n">{{ p.count }}</span></li>{% endfor %}</ul>{% endif %}
+    {% if rel_topics %}<h2>Topics</h2>
+    <ul class="chips">{% for t in rel_topics %}<li>{{ node_link(t.node, t.label) }} <span class="n">{{ t.count }}</span></li>{% endfor %}</ul>{% endif %}
+    <h2>Facts</h2>
+    <table class="grid">{% for p, o in props %}<tr><td>{{ short(p) }}</td><td>{{ node_link(o) }}</td></tr>{% endfor %}</table>
+  </aside>
+</div>
+{% endblock %}

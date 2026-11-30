@@ -1,0 +1,25 @@
+{% macro doclist(docs) %}
+<ul class="docs">
+{% for d in docs %}
+  <li>
+    <a class="doc-title" href="{{ url('/doc/' ~ d.id) }}">{{ d.title or 'Untitled' }}</a>
+    <span class="meta">{{ d.kind }} · {{ fmt_date(d.created_at) }}</span>
+    {% if d.preview %}<p class="preview">{{ d.preview | replace('#', '') | truncate(220) }}</p>{% endif %}
+  </li>
+{% else %}
+  <li class="empty">Nothing yet.</li>
+{% endfor %}
+</ul>
+{% endmacro %}
+
+{% macro hitlist(hits) %}
+<ol class="hits">
+{% for h in hits %}
+  <li id="src-{{ loop.index }}">
+    <div><a class="doc-title" href="{{ url('/doc/' ~ h.doc_id) }}#chunk-{{ h.chunk_id }}">{{ h.title or 'Untitled' }}</a>{% if h.attachment %}<span class="meta">📎 {{ h.attachment }}</span> {% endif %}
+    <span class="meta">{{ fmt_date(h.created_at) }} · {{ h.via | join(' + ') }}{% if h.sensitivity == 'private' %} · private{% endif %}</span></div>
+    <p class="snippet">{{ h.text | truncate(420) }}</p>
+  </li>
+{% endfor %}
+</ol>
+{% endmacro %}

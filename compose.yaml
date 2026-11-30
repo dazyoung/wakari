@@ -1,0 +1,116 @@
+# Wakari knowledge core, all in one: Postgres + pgvector, NATS JetStream, Ollama, and the three
+# Python services (core, gateway, web explorer).
+#
+#   cp .env.example .env      # optional: set your inbox folder, ports, models
+#   docker compose up -d
+#
+# Then open http://127.0.0.1:8476/ (or your WAKARI_WEB_PORT and WAKARI_WEB_BASE_PATH).
+# Only the explorer and the gateway are published, and only on 127.0.0.1 unless you change
+# WAKARI_WEB_BIND. Postgres, NATS and Ollama stay on the internal network.
+# Configuration lives in .env (git-ignored) or a file passed with --env-file; see .env.example.
+name: wakari
+
+x-wakari-env: &wakari-env
+  WAKARI_DATABASE_URL: postgresql://wakari:${POSTGRES_PASSWORD:-wakari}@postgres:5432/wakari
+  WAKARI_NATS_URL: nats://nats:4222
+  WAKARI_OLLAMA_URL: ${WAKARI_OLLAMA_URL:-http://ollama:11434}
+  WAKARI_OLLAMA_NUM_CTX: ${WAKARI_OLLAMA_NUM_CTX:-4096}
+  WAKARI_EMBED_PROVIDER: ${WAKARI_EMBED_PROVIDER:-ollama}
+  WAKARI_EMBED_MODEL: ${WAKARI_EMBED_MODEL:-nomic-embed-text}
+  WAKARI_CHAT_PROVIDER: ${WAKARI_CHAT_PROVIDER:-ollama}
+  WAKARI_CHAT_MODEL: ${WAKARI_CHAT_MODEL:-llama3.2:3b}
+  WAKARI_EXTRACT_PROVIDER: ${WAKARI_EXTRACT_PROVIDER:-}
+  WAKARI_EXTRACT_MODEL: ${WAKARI_EXTRACT_MODEL:-}
+  WAKARI_CLAUDE_MODEL: ${WAKARI_CLAUDE_MODEL:-claude-opus-5-5}
+  ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+  WAKARI_IRI_BASE: ${WAKARI_IRI_BASE:-urn:wakari:}
+  WAKARI_LOG_LEVEL: ${WAKARI_LOG_LEVEL:-INFO}
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_USER: wakari
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-wakari}
+      POSTGRES_DB: wakari
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U wakari -d wakari"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  nats:
+    image: nats:2.11-alpine
+    command: ["-js", "-sd", "/data", "-m", "8222"]
+    volumes:
+      - nats-data:/data
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8222/healthz?js-enabled-only=true"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  ollama:
+    image: ollama/ollama:latest
+    deploy:
+      replicas: ${WAKARI_OLLAMA_REPLICAS:-1}   # 0 when WAKARI_OLLAMA_URL points at an Ollama you run yourself
+    volumes:
+      - ollama-data:/root/.ollama
+    restart: unless-stopped
+
+  core:
+    build: ./knowledge
+    command: ["wakari-core"]
+    environment:
+      <<: *wakari-env
+      WAKARI_INBOX_DIR: /inbox
+      WAKARI_INBOX_POLL_SECONDS: ${WAKARI_INBOX_POLL_SECONDS:-10}
+    volumes:
+      - ${WAKARI_INBOX_DIR:-./inbox}:/inbox:ro
+      # Wakari's own copy of attachments. A named volume, or set WAKARI_BLOB_DIR to a host folder.
+      - ${WAKARI_BLOB_DIR:-blobs}:/data/blobs
+    depends_on:
+      postgres: { condition: service_healthy }
+      nats: { condition: service_healthy }
+    restart: unless-stopped
+
+  gateway:
+    build: ./knowledge
+    command: ["wakari-gateway"]
+    environment:
+      <<: *wakari-env
+      WAKARI_GATEWAY_PORT: "7480"
+      WAKARI_GATEWAY_TOKENS: ${WAKARI_GATEWAY_TOKENS:-}
+    ports:
+      - "127.0.0.1:${WAKARI_GATEWAY_PORT:-7480}:7480"
+    depends_on:
+      nats: { condition: service_healthy }
+      core: { condition: service_started }
+    restart: unless-stopped
+
+  web:
+    build: ./knowledge
+    command: ["wakari-web"]
+    environment:
+      <<: *wakari-env
+      WAKARI_WEB_PORT: "8476"
+      WAKARI_WEB_BASE_PATH: ${WAKARI_WEB_BASE_PATH:-}
+      WAKARI_WEB_TITLE: ${WAKARI_WEB_TITLE:-Wakari}
+    volumes:
+      - ${WAKARI_BLOB_DIR:-blobs}:/data/blobs:ro
+    ports:
+      - "${WAKARI_WEB_BIND:-127.0.0.1}:${WAKARI_WEB_PORT:-8476}:8476"
+    depends_on:
+      postgres: { condition: service_healthy }
+      core: { condition: service_started }
+    restart: unless-stopped
+
+volumes:
+  blobs:
+  postgres-data:
+  nats-data:
+  ollama-data:
