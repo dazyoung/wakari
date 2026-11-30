@@ -163,6 +163,26 @@ Each change is a user assertion in its own named graph (`wk:assertedBy wk:User`,
 `wakari corrections` lists them and `wakari corrections --revert <id>` undoes one. People, places and
 organisations that nothing refers to any more are removed when notes are re-processed.
 
+### Capturing from a phone (iOS Shortcut)
+
+`POST /api/capture` on the explorer saves a text note into the inbox as a Capture note
+(`source: shortcut`), with a short summary from the chat model, so it goes through the same pipeline
+and appears in Capture's History. It needs a per-device token:
+
+```bash
+docker compose exec core wakari capture add-device iphone   # prints the token and a config line
+```
+
+Put the printed `iphone:<hash>` in `WAKARI_CAPTURE_TOKENS` and restart (`docker compose up -d web`).
+The request is JSON (`{"text": "...", "title": "...", "topic": "...", "notes": "..."}`), a form, or
+plain text, with `Authorization: Bearer <token>`. Send `Accept: text/plain` for a one-line reply.
+
+A Shortcut that does this: **Dictate Text** → (optional) **Ask for Input** "Topic" →
+**Get Contents of URL**: `https://<your host><base path>/api/capture`, Method POST, Headers
+`Authorization: Bearer <token>` and `Accept: text/plain`, Request Body JSON with `text` = Dictated
+Text and `topic` = Provided Input → **Show Result**. The phone must reach the explorer, e.g. over a
+private VPN; don't expose it to the internet.
+
 ### System page
 
 `/system` in the explorer shows record counts (items, chunks, embeddings, triples, people, topics,

@@ -111,3 +111,30 @@ def test_graph_view(web, loaded):
     sp = web.get("/wakari/graph/data", params={"query": q}).json()
     assert any(e["data"]["label"] == "?person" for e in sp["edges"])
     assert "error" in web.get("/wakari/graph/data", params={"query": "DELETE WHERE { ?s ?p ?o }"}).json()
+
+
+def test_capture_api(settings, models, tmp_path):
+    from wakari.gateway import hash_token
+    from wakari.inbox import parse_capture
+
+    settings.capture_inbox_dir = settings.inbox_dir
+    settings.capture_tokens = {"iphone": hash_token("wkc_secret")}
+    pool = ConnectionPool(settings.database_url, min_size=1, max_size=2, open=True, kwargs={"row_factory": psycopg.rows.dict_row})
+    models.chat.answer = "You want to call the plumber.\n\n- Call the plumber"
+    with TestClient(create_app(settings, models, pool)) as c:
+        assert c.post("/api/capture", json={"text": "hi"}).status_code == 401
+        auth = {"Authorization": "Bearer wkc_secret"}
+        assert c.post("/api/capture", json={"text": "  "}, headers=auth).status_code == 400
+        r = c.post("/api/capture", json={"text": "Remember to call the plumber about the leak.", "topic": "House"},
+                   headers=auth)
+        assert r.status_code == 201 and r.json()["title"] == "House"
+        r2 = c.post("/api/capture", content="Plain text note from Siri", headers={**auth, "Content-Type": "text/plain",
+                                                                                   "Accept": "text/plain"})
+        assert r2.status_code == 200 and r2.text.startswith("Saved to Wakari")
+    pool.close()
+    files = sorted(p for p in settings.inbox_dir.glob("*.md"))
+    assert len(files) == 2 and not list(settings.inbox_dir.glob(".*.tmp"))
+    cap = parse_capture(next(f for f in files if "house" in f.name).read_text())
+    assert cap.front["source"] == "shortcut" and cap.front["device"] == "iphone" and cap.topic == "House"
+    assert "plumber about the leak" in cap.sections["Transcript"]
+    assert cap.sections["Summary"].startswith("You want to call the plumber")

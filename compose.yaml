@@ -103,9 +103,13 @@ services:
       WAKARI_WEB_BASE_PATH: ${WAKARI_WEB_BASE_PATH:-}
       WAKARI_WEB_TITLE: ${WAKARI_WEB_TITLE:-Wakari}
       WAKARI_NATS_MONITOR_URL: http://nats:8222
+      WAKARI_CAPTURE_INBOX_DIR: /inbox
+      WAKARI_CAPTURE_TOKENS: ${WAKARI_CAPTURE_TOKENS:-}
       WAKARI_BLOB_DIR: /data/blobs
     volumes:
       - ${WAKARI_BLOB_DIR:-blobs}:/data/blobs:ro
+      # POST /api/capture writes new notes here (only with WAKARI_CAPTURE_TOKENS set). Never edits files.
+      - ${WAKARI_INBOX_DIR:-./inbox}:/inbox
     ports:
       - "${WAKARI_WEB_BIND:-127.0.0.1}:${WAKARI_WEB_PORT:-8476}:8476"
     depends_on:
