@@ -115,3 +115,9 @@ main.full { max-width: none; padding: 0; }
 #panel .iri { word-break: break-all; }
 #panel ul.nlinks { padding-left: 0; list-style: none; }
 #panel ul.nlinks li { padding: 2px 0; }
+details.chain { margin: 12px 0 4px; border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; }
+details.chain summary { font-weight: 600; color: var(--fg); }
+ol.steps { padding-left: 20px; }
+ol.steps > li { margin: 14px 0; }
+ol.steps pre { background: var(--chip); padding: 10px; border-radius: 6px; max-height: 360px; overflow: auto; white-space: pre-wrap; font-size: 12px; }
+ol.steps .field { color: var(--muted); font-size: 12px; margin-top: 8px; }

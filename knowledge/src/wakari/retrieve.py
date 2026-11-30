@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
+import time
 from dataclasses import dataclass, field
 from datetime import datetime
 
@@ -33,6 +34,7 @@ class Hit:
     url: str | None = None
     score: float = 0.0
     via: list[str] = field(default_factory=list)  # "vector", "keyword", "graph"
+    detail: dict = field(default_factory=dict)    # raw scores per method, for the prompt-chain view
 
 
 _CHUNK_COLS = """c.id AS chunk_id, c.document_id AS doc_id, d.title, c.text, d.created_at, d.kind, c.sensitivity,
@@ -51,11 +53,17 @@ def _vec(v: list[float]) -> str:
 def vector_search(conn: psycopg.Connection, model: str, qvec: list[float], k: int) -> list[Hit]:
     dim = len(qvec)
     q = sql.SQL(
-        "SELECT {cols} FROM chunk_embeddings e JOIN chunks c ON c.id = e.chunk_id "
+        "SELECT {cols}, e.embedding::vector({dim}) <=> %s::vector({dim}) AS distance "
+        "FROM chunk_embeddings e JOIN chunks c ON c.id = e.chunk_id "
         "JOIN documents d ON d.id = c.document_id WHERE e.model = {model} "
         "ORDER BY e.embedding::vector({dim}) <=> %s::vector({dim}) LIMIT %s"
     ).format(cols=sql.SQL(_CHUNK_COLS), model=sql.Literal(model), dim=sql.Literal(dim))
-    return [_hit(r) for r in conn.execute(q, (_vec(qvec), k)).fetchall()]
+    hits = []
+    for r in conn.execute(q, (_vec(qvec), _vec(qvec), k)).fetchall():
+        h = _hit(r)
+        h.detail["vector_distance"] = round(float(r["distance"]), 4)
+        hits.append(h)
+    return hits
 
 
 STOPWORDS = set("""a about above after again all am an and any are as at be been before being below between both but
@@ -79,12 +87,16 @@ def keyword_search(conn: psycopg.Connection, query: str, k: int) -> list[Hit]:
         return []
     tsq = " | ".join(f"{t}:*" for t in terms)
     rows = conn.execute(
-        f"SELECT {_CHUNK_COLS} FROM chunks c JOIN documents d ON d.id = c.document_id, "
+        f"SELECT {_CHUNK_COLS}, ts_rank_cd(c.tsv, q) AS rank FROM chunks c JOIN documents d ON d.id = c.document_id, "
         "to_tsquery('simple', %s) q WHERE c.tsv @@ q "
         "ORDER BY ts_rank_cd(c.tsv, q) DESC, d.created_at DESC NULLS LAST LIMIT %s",
         (tsq, k),
     ).fetchall()
-    hits = [_hit(r) for r in rows]
+    hits = []
+    for r in rows:
+        h = _hit(r)
+        h.detail["keyword_rank"] = round(float(r["rank"]), 4)
+        hits.append(h)
     if hits:
         return hits
     # Fall back to a substring match for short or unusual queries (names, partial words).
@@ -112,18 +124,42 @@ def fuse(*ranked: tuple[str, list[Hit]]) -> list[Hit]:
     return sorted(by_id.values(), key=lambda h: h.score, reverse=True)
 
 
-async def search(conn: psycopg.Connection, embedder: Embedder, query: str, k: int = 10) -> list[Hit]:
+async def search(conn: psycopg.Connection, embedder: Embedder, query: str, k: int = 10,
+                 trace: list[dict] | None = None) -> list[Hit]:
     query = query.strip()
     if not query:
         return []
     ranked: list[tuple[str, list[Hit]]] = []
+    t0 = time.monotonic()
     try:
         qvec = (await embedder.embed([query], query=True))[0]
         ranked.append(("vector", vector_search(conn, embedder.name, qvec, k * 2)))
     except Exception as e:  # the embedding model may be down; keyword search still works
         log.warning("vector search unavailable: %s", e)
-    ranked.append(("keyword", keyword_search(conn, query, k * 2)))
-    return fuse(*ranked)[:k]
+        if trace is not None:
+            trace.append({"step": "Vector search", "note": f"unavailable: {e}", "hits": []})
+    if trace is not None and ranked:
+        trace.append({"step": "Vector search", "note": f"embedding model {embedder.name}, cosine distance (lower is closer), "
+                      f"top {k * 2}", "hits": [_trace_hit(h, "vector_distance") for h in ranked[0][1]],
+                      "ms": round((time.monotonic() - t0) * 1000)})
+    t1 = time.monotonic()
+    kw = keyword_search(conn, query, k * 2)
+    ranked.append(("keyword", kw))
+    if trace is not None:
+        trace.append({"step": "Keyword search", "note": f"any of: {', '.join(_terms(query)) or '(no content words)'} "
+                      "(prefix match, Postgres full-text rank)", "hits": [_trace_hit(h, "keyword_rank") for h in kw],
+                      "ms": round((time.monotonic() - t1) * 1000)})
+    fused = fuse(*ranked)[:k]
+    if trace is not None:
+        trace.append({"step": "Fusion", "note": f"reciprocal rank fusion (k={RRF_K}), keep top {k}",
+                      "hits": [_trace_hit(h, "score") for h in fused]})
+    return fused
+
+
+def _trace_hit(h: Hit, key: str) -> dict:
+    value = round(h.score, 4) if key == "score" else h.detail.get(key)
+    return {"title": h.title, "doc_id": h.doc_id, "chunk_id": h.chunk_id, "kind": h.kind, "sensitivity": h.sensitivity,
+            "attachment": h.attachment, "value": value, "via": list(h.via), "snippet": h.text[:160]}
 
 
 def expand(conn: psycopg.Connection, seed_doc_ids: list[str], limit: int = 4) -> list[Hit]:
@@ -157,6 +193,7 @@ def expand(conn: psycopg.Connection, seed_doc_ids: list[str], limit: int = 4) ->
     for r in rows[:limit]:
         h = _hit(r)
         h.via = ["graph"]
+        h.detail["graph_weight"] = int(r["weight"])
         hits.append(h)
     return hits
 
@@ -173,6 +210,7 @@ class Answer:
     sources: list[Hit]
     model: str | None
     withheld_private: int = 0
+    trace: list[dict] = field(default_factory=list)
 
 
 def _context(sources: list[Hit]) -> str:
@@ -186,26 +224,46 @@ def _context(sources: list[Hit]) -> str:
 
 
 async def answer(conn: psycopg.Connection, models: Models, question: str, k: int = 6) -> Answer:
-    seeds = await search(conn, models.embedder, question, k)
+    """Retrieve, route and ask. `Answer.trace` records every step, for the prompt-chain view."""
+    trace: list[dict] = [{"step": "Question", "note": "used as written (no query rewriting)", "text": question}]
+    seeds = await search(conn, models.embedder, question, k, trace)
     extra = expand(conn, list(dict.fromkeys(h.doc_id for h in seeds)))
     seen = {h.chunk_id for h in seeds}
-    sources = seeds + [h for h in extra if h.chunk_id not in seen]
+    added = [h for h in extra if h.chunk_id not in seen]
+    trace.append({"step": "Graph expansion", "note": "one hop from the matched notes through shared people, places, works "
+                  "and topics (weight: 2 per shared mention, 1 per shared topic); first chunk of each, up to 4 notes",
+                  "hits": [_trace_hit(h, "graph_weight") for h in added]})
+    sources = seeds + added
     conn.commit()
 
     # Private notes may only go to a local model. When the best match is private, answer locally;
     # otherwise leave the private sources out and let the main model answer from the rest.
     model: ChatModel | None = models.chat
     withheld = 0
-    if model is not None and not model.local and any(h.sensitivity == "private" for h in sources):
-        if sources[0].sensitivity == "private" and models.local_chat is not None:
-            model = models.local_chat
-        else:
-            withheld = sum(1 for h in sources if h.sensitivity == "private")
-            sources = [h for h in sources if h.sensitivity != "private"]
+    dropped: list[Hit] = []
     if model is None:
-        return Answer(question, "No chat model is configured, so here are the most relevant notes.", sources, None)
+        reason = "no chat model configured"
+    elif model.local:
+        reason = f"main model {model.name} is local, so private sources can be included"
+    elif not any(h.sensitivity == "private" for h in sources):
+        reason = f"no private sources, so the main model {model.name} answers"
+    elif sources[0].sensitivity == "private" and models.local_chat is not None:
+        model = models.local_chat
+        reason = (f"the best match is private, so the local model {model.name} answers "
+                  f"(private notes never go to {models.chat.name})")
+    else:
+        dropped = [h for h in sources if h.sensitivity == "private"]
+        withheld = len(dropped)
+        sources = [h for h in sources if h.sensitivity != "private"]
+        reason = (f"{withheld} private source(s) left out because they may not go to {model.name}, "
+                  "and the best match is not private")
+    trace.append({"step": "Routing", "note": reason, "model": model.name if model else None,
+                  "hits": [_trace_hit(h, "score") for h in dropped]})
+    if model is None:
+        return Answer(question, "No chat model is configured, so here are the most relevant notes.", sources, None,
+                      trace=trace)
     if not sources:
-        return Answer(question, "I couldn't find anything in your notes about that.", [], model.name)
+        return Answer(question, "I couldn't find anything in your notes about that.", [], model.name, trace=trace)
     from .entities import owner
 
     me = owner(conn)
@@ -213,5 +271,12 @@ async def answer(conn: psycopg.Connection, models: Models, question: str, k: int
     who = f"The notes belong to {me[1]}; \"I\" and \"me\" in the notes and the question mean {me[1]}. " if me else ""
     who += "Sources from apps are the owner's own activity (things they added, read, practised or did).\n\n"
     prompt = f"{who}Sources:\n\n{_context(sources)}\n\nQuestion: {question}"
-    text = await model.complete(ANSWER_SYSTEM, prompt, max_tokens=1500)
-    return Answer(question, text.strip(), sources, model.name, withheld)
+    trace.append({"step": "Prompt", "note": f"sent to {model.name}", "system": ANSWER_SYSTEM, "user": prompt})
+    t0 = time.monotonic()
+    if hasattr(model, "complete_with_usage"):
+        text, usage = await model.complete_with_usage(ANSWER_SYSTEM, prompt, max_tokens=1500)
+    else:
+        text, usage = await model.complete(ANSWER_SYSTEM, prompt, max_tokens=1500), {}
+    trace.append({"step": "Response", "note": f"from {usage.get('model') or model.name}", "raw": text,
+                  "usage": {k: v for k, v in usage.items() if k != "model"}, "ms": round((time.monotonic() - t0) * 1000)})
+    return Answer(question, text.strip(), sources, model.name, withheld, trace)

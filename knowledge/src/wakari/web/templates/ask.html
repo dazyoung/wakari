@@ -12,6 +12,35 @@
     {{ answer_html }}
     <p class="meta">Answered by {{ result.model or 'no model' }} from {{ result.sources|length }} source{{ '' if result.sources|length == 1 else 's' }}{% if result.withheld_private %}; {{ result.withheld_private }} private note(s) were not sent to a cloud model{% endif %}.</p>
   </article>
+  <details class="chain">
+    <summary>Prompt chain: what was searched, what was sent, and why</summary>
+    <ol class="steps">
+    {% for s in result.trace %}
+      <li>
+        <div class="step-head"><strong>{{ s.step }}</strong>{% if s.ms is defined %} <span class="meta">{{ s.ms }} ms</span>{% endif %}</div>
+        {% if s.note %}<p class="meta">{{ s.note }}</p>{% endif %}
+        {% if s.text %}<pre>{{ s.text }}</pre>{% endif %}
+        {% if s.hits %}
+        <table class="grid wide">
+          <tr><th>#</th><th>Source</th><th class="num">{{ {'Vector search': 'Distance', 'Keyword search': 'Rank', 'Fusion': 'Score', 'Graph expansion': 'Weight', 'Routing': 'Score'}.get(s.step, 'Value') }}</th><th>Found by</th><th></th></tr>
+          {% for h in s.hits %}
+          <tr><td>{{ loop.index }}</td>
+              <td><a href="{{ url('/doc/' ~ h.doc_id) }}#chunk-{{ h.chunk_id }}">{{ h.title or 'Untitled' }}</a>{% if h.attachment %} <span class="meta">📎 {{ h.attachment }}</span>{% endif %}
+                  <div class="meta">{{ h.snippet }}</div></td>
+              <td class="num">{{ h.value if h.value is not none else '' }}</td>
+              <td class="meta">{{ h.via | join(' + ') }}</td>
+              <td class="meta">{{ h.kind }}{% if h.sensitivity == 'private' %} · <span class="warn">private</span>{% endif %}</td></tr>
+          {% endfor %}
+        </table>
+        {% elif s.step in ('Vector search', 'Keyword search', 'Graph expansion') %}<p class="meta">Nothing found.</p>{% endif %}
+        {% if s.system %}<div class="field">System prompt</div><pre>{{ s.system }}</pre>{% endif %}
+        {% if s.user %}<div class="field">User prompt ({{ s.user|length }} characters)</div><pre>{{ s.user }}</pre>{% endif %}
+        {% if s.raw is defined %}<div class="field">Raw response</div><pre>{{ s.raw }}</pre>{% endif %}
+        {% if s.usage %}<p class="meta">{% for k, v in s.usage.items() if v is not none %}{{ k.replace('_', ' ') }}: {{ v }}{% if not loop.last %} · {% endif %}{% endfor %}</p>{% endif %}
+      </li>
+    {% endfor %}
+    </ol>
+  </details>
   <h2>Sources</h2>
   {{ hitlist(result.sources) }}
 {% endif %}
