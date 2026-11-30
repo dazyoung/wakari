@@ -1,14 +1,42 @@
 name: knowledge core
 
+# Runs on every pull request and every push to main so the required check "ci" always reports.
+# The heavy "test" job only runs when the knowledge core changed; "ci" is the stable check branch protection requires.
 on:
   push:
     branches: [main]
-    paths: ["knowledge/**", "compose.yaml", ".github/workflows/knowledge.yml"]
   pull_request:
-    paths: ["knowledge/**", "compose.yaml", ".github/workflows/knowledge.yml"]
+
+permissions:
+  contents: read
 
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      knowledge: ${{ steps.diff.outputs.knowledge }}
+    steps:
+      - uses: actions/checkout@v4.2.2
+        with:
+          fetch-depth: 0
+      - name: Did the knowledge core change?
+        id: diff
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          HEAD: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+        run: |
+          if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            echo "knowledge=true" >> "$GITHUB_OUTPUT"
+          elif git diff --name-only "$BASE...$HEAD" | grep -qE '^(knowledge/|compose\.yaml$|\.github/workflows/knowledge\.yml$)'; then
+            echo "knowledge=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "knowledge=false" >> "$GITHUB_OUTPUT"
+          fi
+
   test:
+    needs: changes
+    if: needs.changes.outputs.knowledge == 'true'
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -21,12 +49,12 @@ jobs:
         options: >-
           --health-cmd "pg_isready -U wakari" --health-interval 5s --health-timeout 3s --health-retries 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4.2.2
       - name: Start NATS with JetStream
         run: docker run -d --name nats -p 4222:4222 nats:2.11-alpine -js
       - name: Install Tesseract (OCR tests)
         run: sudo apt-get update && sudo apt-get install -y tesseract-ocr
-      - uses: astral-sh/setup-uv@v5
+      - uses: astral-sh/setup-uv@v5.4.2
       - name: Install
         working-directory: knowledge
         run: uv venv --python 3.13 && uv pip install -e '.[dev]'
@@ -40,3 +68,17 @@ jobs:
         run: docker compose config -q
       - name: Image builds
         run: docker build -t wakari-knowledge knowledge
+
+  ci:
+    needs: [changes, test]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Knowledge core checks passed or were not needed
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          TEST: ${{ needs.test.result }}
+        run: |
+          echo "changes=$CHANGES test=$TEST"
+          [ "$CHANGES" = "success" ] && { [ "$TEST" = "success" ] || [ "$TEST" = "skipped" ]; }
