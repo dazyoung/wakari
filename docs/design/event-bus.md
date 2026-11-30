@@ -5,6 +5,8 @@ Status: **draft for review** · Last updated: 2026-11-30
 Items marked **(guess)** are defaults chosen to keep moving. They are easy to change and are listed
 again under [Open questions](#13-open-questions).
 
+Related: [knowledge store](knowledge-store.md) (what the knowledge core does with events).
+
 ## 1. Why a bus
 
 Wakari is a second brain: it is only useful if the things you already use can feed it. Some of
