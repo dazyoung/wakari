@@ -66,7 +66,8 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 480)
+        // A grouped Form scrolls, so it has no natural height: give it one or the window collapses to its title bar.
+        .frame(minWidth: 480, idealWidth: 520, minHeight: 420, idealHeight: 640)
         .onChange(of: settings.modelName) { onChange() }
         .onChange(of: settings.language) { onChange() }
     }

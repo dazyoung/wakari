@@ -256,7 +256,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             })
             let window = NSWindow(contentViewController: host)
             window.title = "Wakari Capture Settings"
-            window.styleMask = [.titled, .closable]
+            window.styleMask = [.titled, .closable, .resizable]
+            window.setContentSize(NSSize(width: 520, height: 640))
+            window.minSize = NSSize(width: 480, height: 420)
             window.isReleasedWhenClosed = false
             settingsWindow = window
         }
