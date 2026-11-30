@@ -61,10 +61,12 @@ def test_scan_skips_assets(tmp_path):
 
 def test_grounded_drops_invented_names():
     ex = extract.Extraction(people=[extract.Person("John Doe"), extract.Person("Priya Shah")],
-                            organizations=["Acme Ltd", "Globex"], places=["Leeds"])
+                            organizations=[extract.Entity("Acme Ltd"), extract.Entity("Globex")],
+                            places=[extract.Entity("Leeds"), extract.Entity("Chrissy's", existing="L1")])
     ex = extract.grounded(ex, "Priya thought Acme might go for it.")
     assert [p.name for p in ex.people] == ["Priya Shah"]
-    assert ex.organizations == ["Acme Ltd"] and ex.places == []
+    assert [o.name for o in ex.organizations] == ["Acme Ltd"]
+    assert [p.name for p in ex.places] == ["Chrissy's"]  # matched to a known entity: kept
 
 
 NOTE = SAMPLE.replace('capture_app: "wakari-capture/0.1.0"\n', '''capture_app: "wakari-capture/0.1.0"

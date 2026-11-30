@@ -39,7 +39,7 @@ def test_pages(web, loaded):
     r = web.get("/wakari/ask", params={"q": "pricing?"})
     assert 'class="cite" href="#src-1"' in r.text and 'id="src-1"' in r.text
     r = web.get(f"/wakari/doc/{loaded}")
-    assert "Priya Shah" in r.text and "llm-entities/1" in r.text
+    assert "Priya Shah" in r.text and "llm-entities/2" in r.text
     r = web.get("/wakari/people")
     assert "Priya Shah" in r.text and "Acme Ltd" in r.text
     person_link = r.text.split('href="/wakari/entity/person/')[1].split('"')[0]

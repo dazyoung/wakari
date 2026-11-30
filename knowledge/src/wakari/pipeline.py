@@ -20,7 +20,7 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from . import attachments as att_mod
-from . import chunking, db, events, extract, graph
+from . import chunking, db, entities, events, extract, graph
 from .config import Settings
 from .inbox import CAPTURE_PREFIX, parse_capture
 from .models import Models
@@ -211,6 +211,8 @@ class Processed:
     chunks: int
     topics: list[str]
     people: list[str]
+    corrections: list[str] = field(default_factory=list)
+    skipped: bool = False
 
 
 async def process_event(conn: psycopg.Connection, settings: Settings, models: Models, event_pk: int) -> Processed:
@@ -235,10 +237,16 @@ async def process_event(conn: psycopg.Connection, settings: Settings, models: Mo
 
     ex = extract.Extraction()
     extractor = models.extractor_for(doc_in.sensitivity)
+    known: list[dict[str, Any]] = []
+    owner = None
     if extractor is not None and extract_text.strip():
+        with conn.transaction():
+            entities.ensure_owner(conn, settings.owner_name)
         labels = graph.topic_labels(conn)
+        known = entities.known(conn)
+        owner = entities.owner(conn)
         conn.commit()
-        ex = await extract.extract(extractor, doc_in.title, extract_text, labels)
+        ex = await extract.extract(extractor, doc_in.title, extract_text, labels, known, owner[1] if owner else None)
 
     with conn.transaction():
         existing = conn.execute(
@@ -247,7 +255,7 @@ async def process_event(conn: psycopg.Connection, settings: Settings, models: Mo
         if existing and existing["event_pk"] is not None and existing["event_pk"] > event_pk:
             # A newer version of this item is already indexed (e.g. when re-processing history).
             log.info("event %s superseded by %s for %s; skipped", event_pk, existing["event_pk"], doc_in.source_key)
-            return Processed(doc_id=existing["id"], chunks=0, topics=[], people=[])
+            return Processed(doc_id=existing["id"], chunks=0, topics=[], people=[], skipped=True)
         doc_id = existing["id"] if existing else new_id()
         if existing:
             graph.drop_document_graphs(conn, iri("doc", doc_id))
@@ -295,9 +303,13 @@ async def process_event(conn: psycopg.Connection, settings: Settings, models: Mo
                          for aid, a in zip(att_ids, doc_in.attachments)],
             chunk_attachments=[att_ids[o] if o is not None else None for o in owners],
         ))
-        graph.write_extraction(conn, doc_id, ex, doc_in.topic_hints)
+        resolver = entities.Resolver(conn, known, owner[0] if owner else entities.ensure_owner(conn, settings.owner_name))
+        graph.write_extraction(conn, doc_id, ex, doc_in.topic_hints, resolver, doc_in.kind)
+        changes = entities.apply_corrections(conn, iri("doc", doc_id), doc_id, ex, resolver)
+        if existing:
+            entities.gc(conn)  # entities only the previous version of this note referred to
     return Processed(doc_id=doc_id, chunks=len(texts), topics=[*doc_in.topic_hints, *ex.topics],
-                     people=[p.name for p in ex.people])
+                     people=[p.name for p in ex.people], corrections=changes)
 
 
 def _vec(v: list[float]) -> str:
@@ -350,7 +362,10 @@ async def run_one(conn: psycopg.Connection, settings: Settings, models: Models, 
         finish_job(conn, job["id"], f"{type(e).__name__}: {e}", job["attempts"])
         return True
     finish_job(conn, job["id"], None, job["attempts"])
-    log.info("indexed doc %s: %d chunks, topics=%s, people=%s", result.doc_id, result.chunks, result.topics, result.people)
+    if result.skipped:
+        return True
+    log.info("indexed doc %s: %d chunks, topics=%s, people=%s%s", result.doc_id, result.chunks, result.topics, result.people,
+             f", corrections={result.corrections}" if result.corrections else "")
     if on_indexed is not None:
         try:
             await on_indexed(result)

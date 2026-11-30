@@ -85,7 +85,7 @@ def test_extract_parse_filters_and_dedupes():
     ex = extract.parse(raw)
     assert ex.topics == ["Work", "Pricing"]
     assert [p.name for p in ex.people] == ["Priya", "Sam"]
-    assert ex.organizations == ["Acme"] and ex.places == ["Leeds"]
+    assert [o.name for o in ex.organizations] == ["Acme"] and [p.name for p in ex.places] == ["Leeds"]
     assert extract.parse("not json").topics == []
 
 

@@ -133,6 +133,36 @@ the front matter. When a note is ingested:
   with `schema:associatedMedia`; chunks from it carry `prov:wasDerivedFrom` the attachment.
 - The explorer lists attachments on the note's page and serves Wakari's copy.
 
+### You, and correcting the graph by note
+
+Most captures are you talking, so "I", "me" and "my" resolve to an **owner** node. Seed it with
+`WAKARI_OWNER_NAME` in your local config (used once, if there is no owner yet), or just say "my name
+is …" in a note. Dictations get `schema:author` you, and relationships the note states ("I'm married
+to Kristina", "we moved to Germany in 2016") become edges such as `schema:spouse`,
+`schema:homeLocation` or `wk:livedIn`, from a fixed list in `wakari/extract.py`.
+
+Extraction is graph-aware: the extractor is shown the people, organisations and places already
+known (with aliases), so "Christina" in a note about your wife resolves to the existing "Kristina"
+and becomes an alias instead of a new person.
+
+There is no merge button. To reshape the graph, say so in a note:
+
+| Say something like | What happens |
+|---|---|
+| "Christina and Kristina are the same person" | The two nodes merge; the other name becomes an alias; `owl:sameAs` is recorded. |
+| "Christina is not Kristina, they're different people" | Undoes that merge. |
+| "It's spelled Kristina" / "Acme is now called Globex" | Rename; the old name becomes an alias. |
+| "Kris is short for Kristina" | Adds an alias. |
+| "Acme is a place, not a company" | Changes the node's type. |
+| "I don't work for Acme any more" | Removes that relationship, and keeps it removed when old notes are re-read. |
+| "My name is Sam Lee" | Sets or renames the owner. |
+
+Each change is a user assertion in its own named graph (`wk:assertedBy wk:User`, with
+`prov:wasDerivedFrom` the note), so re-extracting notes never undoes it, and it is recorded in the
+`corrections` table with exactly what it removed and added. Entity pages show these changes;
+`wakari corrections` lists them and `wakari corrections --revert <id>` undoes one. People, places and
+organisations that nothing refers to any more are removed when notes are re-processed.
+
 ### System page
 
 `/system` in the explorer shows record counts (items, chunks, embeddings, triples, people, topics,

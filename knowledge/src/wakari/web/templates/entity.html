@@ -14,6 +14,9 @@
     <ul class="chips">{% for p in rel_people %}<li>{{ node_link(p.node, p.label) }} <span class="n">{{ p.count }}</span></li>{% endfor %}</ul>{% endif %}
     {% if rel_topics %}<h2>Topics</h2>
     <ul class="chips">{% for t in rel_topics %}<li>{{ node_link(t.node, t.label) }} <span class="n">{{ t.count }}</span></li>{% endfor %}</ul>{% endif %}
+    {% if history %}<h2>Changes from your notes</h2>
+    <ul class="docs">{% for h in history %}<li><span class="{{ 'meta' if h.reverted_at else '' }}">{{ h.summary }}</span>
+      <span class="meta">{{ fmt_date(h.applied_at) }}{% if h.document_id %} · <a href="{{ url('/doc/' ~ h.document_id) }}">{{ h.title or 'note' }}</a>{% endif %}{% if h.reverted_at %} · undone{% endif %}</span></li>{% endfor %}</ul>{% endif %}
     <h2>Facts</h2>
     <table class="grid">{% for p, o in props %}<tr><td>{{ short(p) }}</td><td>{{ node_link(o) }}</td></tr>{% endfor %}</table>
   </aside>
