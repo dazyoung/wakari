@@ -17,10 +17,11 @@ its chunks and its triples in one transaction.
 from __future__ import annotations
 
 import json
+import threading
 from typing import Any, Iterable, Iterator
 
 import psycopg
-from rdflib import BNode, Graph, Literal, URIRef
+from rdflib import BNode, Dataset, Graph, Literal, URIRef
 from rdflib.graph import DATASET_DEFAULT_GRAPH_ID
 from rdflib.store import Store
 from rdflib.term import Node
@@ -189,8 +190,30 @@ class PostgresStore(Store):
         yield from list(self._ns.items())
 
 
+# rdflib parses SPARQL with pyparsing, whose parse actions are not safe to run for the first time
+# from several threads at once: a race there permanently breaks the parser for the process
+# ("Param.postParse2() missing 1 required positional argument"). Every query goes through this lock.
+QUERY_LOCK = threading.RLock()
+
+
+class LockedDataset(Dataset):
+    def query(self, *args, **kwargs):  # type: ignore[override]
+        with QUERY_LOCK:
+            return super().query(*args, **kwargs)
+
+
+def warm_up() -> None:
+    """Parse a query that uses most of the grammar once, so later queries reuse a settled parser."""
+    with QUERY_LOCK:
+        Dataset().query(
+            "SELECT ?p (COUNT(DISTINCT ?d) AS ?c) WHERE { VALUES ?z { 1 } { ?d <x:a> ?p } UNION { ?p <x:b> ?d } "
+            "OPTIONAL { ?p <x:n>/<x:m>* ?n } BIND(STR(?p) AS ?s) FILTER(?p != <x:x> && !BOUND(?q)) "
+            "GRAPH ?g { ?d ?pp ?oo } } GROUP BY ?p HAVING (COUNT(?d) > 0) ORDER BY DESC(?c) LIMIT 5"
+        )
+        Dataset().query("ASK { ?s ?p ?o }")
+        Dataset().query("CONSTRUCT { ?s <x:p> ?o } WHERE { ?s ?p ?o }")
+
+
 def dataset(conn: psycopg.Connection):
     """An rdflib Dataset over Postgres. Queries see the union of all named graphs."""
-    from rdflib import Dataset
-
-    return Dataset(store=PostgresStore(conn), default_union=True)
+    return LockedDataset(store=PostgresStore(conn), default_union=True)
