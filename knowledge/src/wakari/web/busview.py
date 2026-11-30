@@ -182,9 +182,13 @@ def recent_stats(conn: psycopg.Connection) -> dict[str, Any]:
         "SELECT envelope->>'source' AS source, count(*) AS n, max(received_at) AS latest FROM events "
         "WHERE received_at > now() - interval '7 days' GROUP BY 1 ORDER BY n DESC LIMIT 15"
     ).fetchall()
+    policy_view = conn.execute(
+        "SELECT substr(source, 7) AS app, coalesce(tier, 'before policy') AS tier, count(*) AS n, max(received_at) AS latest "
+        "FROM events WHERE received_at > now() - interval '30 days' GROUP BY 1, 2 ORDER BY 1, 2"
+    ).fetchall()
     dead = conn.execute("SELECT id, received_at, subject, error, left(payload, 2000) AS payload FROM dead_letters "
                         "ORDER BY id DESC LIMIT 20").fetchall()
-    return {**dict(r), "by_source": by_source, "dead_letters": dead}
+    return {**dict(r), "by_source": by_source, "dead_letters": dead, "policy_view": policy_view}
 
 
 async def live(nc, pattern: str, request, heartbeat: float = 15.0):

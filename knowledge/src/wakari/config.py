@@ -72,6 +72,8 @@ class Settings:
 
     iri_base: str = "urn:wakari:"
     owner_name: str | None = None
+    config_dir: Path | None = None
+    timezone: str = "UTC"
 
     # Gateway
     gateway_host: str = "127.0.0.1"
@@ -119,6 +121,9 @@ class Settings:
         s.workers = _int("WAKARI_WORKERS", s.workers)
         s.iri_base = _env("WAKARI_IRI_BASE", s.iri_base)  # type: ignore[assignment]
         s.owner_name = _env("WAKARI_OWNER_NAME")
+        cfg = _env("WAKARI_CONFIG_DIR")
+        s.config_dir = Path(cfg).expanduser() if cfg else None
+        s.timezone = _env("WAKARI_TIMEZONE", s.timezone)  # type: ignore[assignment]
 
         s.gateway_host = _env("WAKARI_GATEWAY_HOST", s.gateway_host)  # type: ignore[assignment]
         s.gateway_port = _int("WAKARI_GATEWAY_PORT", s.gateway_port)

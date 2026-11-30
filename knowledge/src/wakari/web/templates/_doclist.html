@@ -17,7 +17,7 @@
 {% for h in hits %}
   <li id="src-{{ loop.index }}">
     <div><a class="doc-title" href="{{ url('/doc/' ~ h.doc_id) }}#chunk-{{ h.chunk_id }}">{{ h.title or 'Untitled' }}</a>{% if h.attachment %}<span class="meta">📎 {{ h.attachment }}</span> {% endif %}
-    <span class="meta">{{ fmt_date(h.created_at) }} · {{ h.via | join(' + ') }}{% if h.sensitivity == 'private' %} · private{% endif %}</span></div>
+    <span class="meta">{{ fmt_date(h.created_at) }} · {{ h.via | join(' + ') }}{% if h.sensitivity == 'private' %} · private{% endif %}{% if h.url %} · <a href="{{ h.url }}" rel="noopener noreferrer">open in app ↗</a>{% endif %}</span></div>
     <p class="snippet">{{ h.text | truncate(420) }}</p>
   </li>
 {% endfor %}

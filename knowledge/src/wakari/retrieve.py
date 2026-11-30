@@ -30,17 +30,18 @@ class Hit:
     kind: str
     sensitivity: str
     attachment: str | None = None
+    url: str | None = None
     score: float = 0.0
     via: list[str] = field(default_factory=list)  # "vector", "keyword", "graph"
 
 
 _CHUNK_COLS = """c.id AS chunk_id, c.document_id AS doc_id, d.title, c.text, d.created_at, d.kind, c.sensitivity,
-  (SELECT a.name FROM attachments a WHERE a.id = c.attachment_id) AS attachment"""
+  (SELECT a.name FROM attachments a WHERE a.id = c.attachment_id) AS attachment, d.metadata->>'url' AS url"""
 
 
 def _hit(r: dict) -> Hit:
     return Hit(chunk_id=r["chunk_id"], doc_id=r["doc_id"], title=r["title"], text=r["text"],
-               created_at=r["created_at"], kind=r["kind"], sensitivity=r["sensitivity"], attachment=r["attachment"])
+               created_at=r["created_at"], kind=r["kind"], sensitivity=r["sensitivity"], attachment=r["attachment"], url=r["url"])
 
 
 def _vec(v: list[float]) -> str:

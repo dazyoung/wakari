@@ -34,6 +34,7 @@ KIND_CLASSES = {
     "email": [SCHEMA.EmailMessage],
     "file": [SCHEMA.DigitalDocument],
     "calendar": [SCHEMA.Event],
+    "digest": [SCHEMA.CreativeWork, WK.Digest],
 }
 
 SEED_TOPICS = ["Work", "Home", "Family", "Holidays", "Health", "Finance", "Learning", "Projects"]
