@@ -1,7 +1,12 @@
-"""Topic and entity extraction with a chat model (knowledge-store.md §6 step 4).
+"""Topic, entity, relationship and correction extraction with a chat model (knowledge-store.md §6).
 
 The model proposes; this module validates and normalises. Nothing the model returns is trusted
-as an IRI or a predicate: it only supplies names, which the graph writer resolves to nodes.
+as an IRI or a predicate: it supplies names, keys of entities we showed it, relation names from a
+fixed list, and correction actions from a fixed list. The graph writer resolves the rest.
+
+The extractor is graph-aware: it is shown the people, organisations and places already known
+(with aliases and a short description, each under a short key like P3), and who the owner of the
+knowledge base is, so "my wife", "Christina" and "I" can resolve to existing nodes.
 """
 
 from __future__ import annotations
@@ -15,60 +20,154 @@ from .models import ChatModel
 
 log = logging.getLogger(__name__)
 
-EXTRACTOR_VERSION = "llm-entities/1"
+EXTRACTOR_VERSION = "llm-entities/2"
 CLOUD_MAX_CHARS = 400_000
+OWNER = "OWNER"
+
+# relation name -> (predicate as prefix:local, symmetric?)
+RELATIONS: dict[str, tuple[str, bool]] = {
+    "spouse": ("schema:spouse", True),
+    "partner": ("wk:partner", True),
+    "parent_of": ("schema:children", False),
+    "child_of": ("schema:parent", False),
+    "sibling": ("schema:sibling", True),
+    "relative": ("schema:relatedTo", True),
+    "friend": ("wk:friend", True),
+    "colleague": ("schema:colleague", True),
+    "knows": ("foaf:knows", True),
+    "works_for": ("schema:worksFor", False),
+    "member_of": ("schema:memberOf", False),
+    "studies_at": ("wk:studiesAt", False),
+    "lives_in": ("schema:homeLocation", False),
+    "lived_in": ("wk:livedIn", False),
+    "born_in": ("schema:birthPlace", False),
+    "located_in": ("schema:containedInPlace", False),
+}
+ACTIONS = ["same_as", "not_same", "rename", "alias", "retype", "retract_relation", "owner_is"]
+ENTITY_TYPES = ["person", "organization", "place"]
+
+_ENTITY = {
+    "type": "object",
+    "properties": {
+        "name": {"type": "string"},
+        "existing": {"type": "string"},
+        "about": {"type": "string"},
+    },
+    "required": ["name", "existing", "about"],
+    "additionalProperties": False,
+}
 
 SCHEMA = {
     "type": "object",
     "properties": {
         "topics": {"type": "array", "items": {"type": "string"}},
-        "people": {
+        "people": {"type": "array", "items": _ENTITY},
+        "organizations": {"type": "array", "items": _ENTITY},
+        "places": {"type": "array", "items": _ENTITY},
+        "relations": {
             "type": "array",
             "items": {
                 "type": "object",
-                "properties": {"name": {"type": "string"}, "about": {"type": "string"}},
-                "required": ["name", "about"],
+                "properties": {
+                    "subject": {"type": "string"},
+                    "relation": {"type": "string", "enum": list(RELATIONS)},
+                    "object": {"type": "string"},
+                },
+                "required": ["subject", "relation", "object"],
                 "additionalProperties": False,
             },
         },
-        "organizations": {"type": "array", "items": {"type": "string"}},
-        "places": {"type": "array", "items": {"type": "string"}},
+        "corrections": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string", "enum": ACTIONS},
+                    "entity": {"type": "string"},
+                    "other": {"type": "string"},
+                    "value": {"type": "string"},
+                },
+                "required": ["action", "entity", "other", "value"],
+                "additionalProperties": False,
+            },
+        },
     },
-    "required": ["topics", "people", "organizations", "places"],
+    "required": ["topics", "people", "organizations", "places", "relations", "corrections"],
     "additionalProperties": False,
 }
 
-SYSTEM = """You file notes in a personal knowledge base. Read the note and return JSON with:
-- topics: 1 to 4 short topic labels (1-3 words, Title Case) the note is about. Prefer labels from the
-  existing list when they fit; propose a new one only when none fits. Topics are subjects, not the
-  kind of note (never "Dictation", "Note" or "Meeting").
-- people: real people named in the note (not "I", "me", "we", "you", the author, or generic roles
-  like "the plumber"). Give each the name as written and a few words on who they are or why they
-  are mentioned.
-- organizations: companies, teams or institutions named in the note.
-- places: named places (cities, venues, addresses).
-Only include what the note actually says. Return empty lists when there is nothing. Output JSON only."""
+SYSTEM = """You maintain a personal knowledge graph from the owner's notes. Most notes are the owner
+talking ("I", "me", "my"), so first-person words refer to the owner, written OWNER. Read the note and
+return JSON with:
+
+- topics: 1 to 4 short topic labels (1-3 words, Title Case) the note is about. Prefer existing topics
+  when they fit. Topics are subjects, never the kind of note ("Dictation", "Note", "Meeting").
+- people, organizations, places: real ones the note talks about. For each give the name as written,
+  "existing": the key (like P3) of the known entity it refers to, or "" if it is new, and "about":
+  a few words on who or what it is. Match to a known entity when the note clearly means the same one,
+  even with a different spelling or transcription (for example a known "Kristina", the owner's wife,
+  written "Christina" in a note about the owner's wife). Never list the owner as a person. Never list
+  generic roles ("the speaker", "the plumber", "my parents" without names). Never list words from
+  study material, examples or vocabulary lists (such as foreign words on a homework sheet).
+- relations: facts the note states between entities or the owner, using only these relations:
+  {relations}. subject and object are OWNER, a key, or a name from your lists above.
+  Example: "I'm married to Kristina" gives subject OWNER, relation spouse, object Kristina.
+- corrections: ONLY when the note explicitly corrects or clarifies the knowledge base itself, e.g.
+  "Christina and Kristina are the same person", "it's spelled Kristina", "Acme is a place, not a
+  company", "I don't work for Acme any more", "my name is Sam Lee". Actions:
+  same_as (entity and other are one; entity is the correct one), not_same (undo a wrong merge),
+  rename (entity's correct name is value), alias (value is another name for entity),
+  retype (entity is really a value: person, organization or place),
+  retract_relation (the relation named in value between entity and other is wrong or has ended),
+  owner_is (the owner's name is value; use it whenever the owner states their own name).
+  entity and other are OWNER, keys or names; use "" when not needed. Do not turn ordinary new facts
+  into corrections.
+
+Only include what the note says. Use empty lists when there is nothing. Output JSON only."""
 
 
 @dataclass
-class Person:
+class Entity:
     name: str
+    existing: str = ""
     about: str = ""
+
+
+Person = Entity  # kept for older callers
+
+
+@dataclass
+class Relation:
+    subject: str
+    relation: str
+    object: str
+
+
+@dataclass
+class Correction:
+    action: str
+    entity: str = ""
+    other: str = ""
+    value: str = ""
 
 
 @dataclass
 class Extraction:
     topics: list[str] = field(default_factory=list)
-    people: list[Person] = field(default_factory=list)
-    organizations: list[str] = field(default_factory=list)
-    places: list[str] = field(default_factory=list)
+    people: list[Entity] = field(default_factory=list)
+    organizations: list[Entity] = field(default_factory=list)
+    places: list[Entity] = field(default_factory=list)
+    relations: list[Relation] = field(default_factory=list)
+    corrections: list[Correction] = field(default_factory=list)
     model: str | None = None
 
 
 # Labels that describe the kind of capture, not what it's about.
 _NOT_TOPICS = {"dictation", "dictations", "note", "notes", "meeting", "meetings", "recording", "recordings",
                "transcript", "transcription", "voice memo", "voice note", "capture", "untitled"}
-_NOT_PEOPLE = {"i", "me", "we", "you", "us", "myself", "author", "the author", "user", "the user", "speaker", "narrator"}
+_NOT_PEOPLE = {"i", "me", "we", "you", "us", "myself", "author", "the author", "user", "the user", "speaker",
+               "the speaker", "narrator", "the narrator", "owner", "the owner", "speaker's parents",
+               "the speaker's parents", "my wife", "my husband", "my parents"}
 
 
 def _clean(s: object, max_len: int = 80) -> str:
@@ -87,6 +186,24 @@ def _dedupe(items: list[str]) -> list[str]:
     return out
 
 
+def _entities(v: object, limit: int, people: bool = False) -> list[Entity]:
+    out: list[Entity] = []
+    seen: set[str] = set()
+    for item in v if isinstance(v, list) else []:
+        if isinstance(item, (str, int, float)):
+            item = {"name": str(item)}
+        if not isinstance(item, dict):
+            continue
+        name = _clean(item.get("name"), 80)
+        if not name or not re.search(r"[^\W\d_]", name) or name.casefold() in seen:
+            continue
+        if people and (name.casefold() in _NOT_PEOPLE or name.upper() == OWNER):
+            continue
+        seen.add(name.casefold())
+        out.append(Entity(name=name, existing=_clean(item.get("existing"), 12), about=_clean(item.get("about"), 200)))
+    return out[:limit]
+
+
 def parse(raw: str) -> Extraction:
     m = re.search(r"\{.*\}", raw, re.S)
     if not m:
@@ -97,33 +214,27 @@ def parse(raw: str) -> Extraction:
         return Extraction()
     if not isinstance(data, dict):
         return Extraction()
-
-    def strings(key: str, limit: int) -> list[str]:
-        v = data.get(key) or []
-        if not isinstance(v, list):
-            return []
-        return _dedupe([_clean(x, 60) for x in v if isinstance(x, (str, int, float))])[:limit]
-
-    people: list[Person] = []
-    seen: set[str] = set()
-    for p in data.get("people") or []:
-        if isinstance(p, str):
-            p = {"name": p}
-        if not isinstance(p, dict):
-            continue
-        name = _clean(p.get("name"), 80)
-        if not name or name.casefold() in _NOT_PEOPLE or name.casefold() in seen:
-            continue
-        if not re.search(r"[A-Za-z]", name):
-            continue
-        seen.add(name.casefold())
-        people.append(Person(name=name, about=_clean(p.get("about"), 200)))
-    topics = [t[:1].upper() + t[1:] for t in strings("topics", 6) if t.casefold() not in _NOT_TOPICS][:4]
+    raw_topics = data.get("topics") if isinstance(data.get("topics"), list) else []
+    topics = _dedupe([_clean(t, 60) for t in raw_topics if isinstance(t, (str, int, float))])
+    topics = [t[:1].upper() + t[1:] for t in topics if t.casefold() not in _NOT_TOPICS][:4]
+    rels = []
+    for r in data.get("relations") or []:
+        if isinstance(r, dict) and r.get("relation") in RELATIONS:
+            s, o = _clean(r.get("subject"), 80), _clean(r.get("object"), 80)
+            if s and o and s.casefold() != o.casefold():
+                rels.append(Relation(s, r["relation"], o))
+    corrs = []
+    for c in data.get("corrections") or []:
+        if isinstance(c, dict) and c.get("action") in ACTIONS:
+            corrs.append(Correction(c["action"], _clean(c.get("entity"), 80), _clean(c.get("other"), 80),
+                                    _clean(c.get("value"), 80)))
     return Extraction(
         topics=topics,
-        people=people[:20],
-        organizations=strings("organizations", 10),
-        places=strings("places", 10),
+        people=_entities(data.get("people"), 20, people=True),
+        organizations=_entities(data.get("organizations"), 10),
+        places=_entities(data.get("places"), 10),
+        relations=rels[:30],
+        corrections=corrs[:10],
     )
 
 
@@ -133,22 +244,39 @@ def _appears(name: str, text_words: set[str]) -> bool:
 
 
 def grounded(ex: Extraction, text: str) -> Extraction:
-    """Drop people, organisations and places whose names don't occur in the text at all.
-    Small local models sometimes invent a plausible name ("John Doe"); this is a cheap check."""
+    """Drop new people, organisations and places whose names don't occur in the text at all.
+    Small models sometimes invent a plausible name ("John Doe"); this is a cheap check. Entities
+    matched to a known one are kept: the note may use a nickname or a different spelling."""
     words = set(re.findall(r"\w+", text.casefold()))
-    ex.people = [p for p in ex.people if _appears(p.name, words)]
-    ex.organizations = [o for o in ex.organizations if _appears(o, words)]
-    ex.places = [p for p in ex.places if _appears(p, words)]
+
+    def keep(e: Entity) -> bool:
+        return bool(e.existing) or _appears(e.name, words)
+
+    ex.people = [p for p in ex.people if keep(p)]
+    ex.organizations = [o for o in ex.organizations if keep(o)]
+    ex.places = [p for p in ex.places if keep(p)]
     return ex
 
 
-async def extract(model: ChatModel, title: str, text: str, existing_topics: list[str]) -> Extraction:
+def describe_known(known: list[dict], owner: str | None) -> str:
+    lines = [f"OWNER: {owner}" if owner else "OWNER: (name not known yet)"]
+    for k in known:
+        extra = f" (also: {', '.join(k['aliases'])})" if k.get("aliases") else ""
+        about = f" - {k['about']}" if k.get("about") else ""
+        lines.append(f"{k['key']}: {k['type']} {k['name']}{extra}{about}")
+    return "\n".join(lines)
+
+
+async def extract(model: ChatModel, title: str, text: str, existing_topics: list[str],
+                  known: list[dict] | None = None, owner: str | None = None) -> Extraction:
     # Local models have a small context window; leave room for the prompt and the answer.
     limit = int(getattr(model, "num_ctx", 0) * 2.5) or CLOUD_MAX_CHARS
     body = text if len(text) <= limit else text[:limit] + "\n…"
     topics = ", ".join(existing_topics[:200]) or "(none yet)"
-    prompt = f"Existing topics: {topics}\n\nNote title: {title}\n\n<note>\n{body}\n</note>"
-    raw = await model.complete(SYSTEM, prompt, json_schema=SCHEMA, max_tokens=1500)
+    system = SYSTEM.format(relations=", ".join(RELATIONS))
+    prompt = (f"Known entities:\n{describe_known(known or [], owner)}\n\nExisting topics: {topics}\n\n"
+              f"Note title: {title}\n\n<note>\n{body}\n</note>")
+    raw = await model.complete(system, prompt, json_schema=SCHEMA, max_tokens=3000)
     result = grounded(parse(raw), f"{title}\n{body}")
     result.model = model.name
     return result

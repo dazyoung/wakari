@@ -65,7 +65,7 @@ async def test_capture_to_graph(conn, settings, models, sample_text):
     assert orgs == {"Acme Ltd"}
     # provenance: one structure graph and one extraction graph
     prov = list(ds.query(SPARQL_PREFIXES + f"SELECT ?g ?x WHERE {{ ?g prov:wasDerivedFrom <{node}> ; prov:wasGeneratedBy/wk:extractor ?x }}"))
-    assert sorted(str(r.x) for r in prov) == ["llm-entities/1", "structure/1"]
+    assert sorted(str(r.x) for r in prov) == ["llm-entities/2", "structure/1"]
     # "Work" was a seeded topic, so it isn't proposed; "Pricing" is new, so it is
     status = {str(r.l): r.s for r in ds.query(SPARQL_PREFIXES + "SELECT ?l ?s WHERE { ?t skos:prefLabel ?l OPTIONAL { ?t wk:status ?s } }")}
     assert status["Work"] is None and str(status["Pricing"]) == "proposed"

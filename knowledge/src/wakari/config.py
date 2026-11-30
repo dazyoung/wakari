@@ -69,6 +69,7 @@ class Settings:
     workers: int = 1
 
     iri_base: str = "urn:wakari:"
+    owner_name: str | None = None
 
     # Gateway
     gateway_host: str = "127.0.0.1"
@@ -112,6 +113,7 @@ class Settings:
         s.chunk_overlap = _int("WAKARI_CHUNK_OVERLAP", s.chunk_overlap)
         s.workers = _int("WAKARI_WORKERS", s.workers)
         s.iri_base = _env("WAKARI_IRI_BASE", s.iri_base)  # type: ignore[assignment]
+        s.owner_name = _env("WAKARI_OWNER_NAME")
 
         s.gateway_host = _env("WAKARI_GATEWAY_HOST", s.gateway_host)  # type: ignore[assignment]
         s.gateway_port = _int("WAKARI_GATEWAY_PORT", s.gateway_port)

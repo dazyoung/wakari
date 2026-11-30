@@ -19,7 +19,7 @@ from typing import Iterable
 import psycopg
 from rdflib import Graph, Literal, URIRef
 from rdflib.graph import DATASET_DEFAULT_GRAPH_ID
-from rdflib.namespace import DCTERMS, FOAF, PROV, RDF, SKOS, XSD
+from rdflib.namespace import DCTERMS, PROV, RDF, SKOS, XSD
 
 from .extract import Extraction
 from .rdfstore import PostgresStore, decode, encode
@@ -72,9 +72,11 @@ def _dt(d: datetime) -> Literal:
 
 def drop_document_graphs(conn: psycopg.Connection, doc_iri: URIRef) -> None:
     """Delete every named graph derived from a document, and their provenance metadata."""
+    # Graphs holding the user's own corrections are kept: re-extraction must never undo them.
     rows = conn.execute(
-        "SELECT s FROM quads WHERE g = %s AND p = %s AND o = %s",
-        (DEFAULT, encode(PROV.wasDerivedFrom), encode(doc_iri)),
+        "SELECT s FROM quads q WHERE g = %s AND p = %s AND o = %s AND NOT EXISTS ("
+        "  SELECT 1 FROM quads u WHERE u.g = %s AND u.s = q.s AND u.p = %s)",
+        (DEFAULT, encode(PROV.wasDerivedFrom), encode(doc_iri), DEFAULT, encode(WK.assertedBy)),
     ).fetchall()
     graphs = [r["s"] for r in rows]
     if not graphs:
@@ -144,17 +146,6 @@ def topic_labels(conn: psycopg.Connection) -> list[str]:
     return [x for x in labels if x != "Topics"]
 
 
-def _resolve(conn, ents: Graph, label: str, kind: str, rdf_types: list[URIRef], name_pred: URIRef) -> URIRef:
-    found = find_by_label(conn, name_pred, label, rdf_types[0])
-    if found is not None:
-        return found
-    node = iri(kind, new_id())
-    for t in rdf_types:
-        ents.add((node, RDF.type, t))
-    ents.add((node, name_pred, Literal(label)))
-    return node
-
-
 def write_structure(conn: psycopg.Connection, facts: DocFacts) -> URIRef:
     store = PostgresStore(conn)
     doc = iri("doc", facts.doc_id)
@@ -195,7 +186,11 @@ def write_structure(conn: psycopg.Connection, facts: DocFacts) -> URIRef:
     return gid
 
 
-def write_extraction(conn: psycopg.Connection, doc_id: str, ex: Extraction, topic_hints: Iterable[str] = ()) -> URIRef | None:
+def write_extraction(conn: psycopg.Connection, doc_id: str, ex: Extraction, topic_hints: Iterable[str] = (),
+                     resolver=None, kind: str | None = None) -> URIRef | None:
+    """Topics, mentions, relations from one note into a new named graph for this run."""
+    from . import entities
+
     store = PostgresStore(conn)
     ensure_topic_scheme(store)
     ents = _graph(store, ENTITIES_GRAPH)
@@ -211,21 +206,15 @@ def write_extraction(conn: psycopg.Connection, doc_id: str, ex: Extraction, topi
             node = _new_topic(ents, label, proposed=True)
         g.add((doc, DCTERMS.subject, node))
         wrote = True
-    for p in ex.people:
-        node = _resolve(conn, ents, p.name, "person", [SCHEMA.Person, FOAF.Person], SCHEMA.name)
-        g.add((doc, SCHEMA.mentions, node))
-        if p.about:
-            g.add((node, SCHEMA.description, Literal(p.about)))
+    if resolver is None:
+        me = entities.owner(conn)
+        resolver = entities.Resolver(conn, [], me[0] if me else None)
+    if entities.write_entities(conn, g, doc, ex, resolver):
         wrote = True
-    for o in ex.organizations:
-        node = _resolve(conn, ents, o, "org", [SCHEMA.Organization], SCHEMA.name)
-        g.add((doc, SCHEMA.mentions, node))
-        wrote = True
-    for pl in ex.places:
-        node = _resolve(conn, ents, pl, "place", [SCHEMA.Place], SCHEMA.name)
-        g.add((doc, SCHEMA.mentions, node))
+    if kind == "capture" and resolver.owner is not None:
+        g.add((doc, SCHEMA.author, resolver.owner))
         wrote = True
     if not wrote:
         return None
-    _provenance(store, gid, doc, "llm-entities/1" if ex.model else "rules/1", ex.model)
+    _provenance(store, gid, doc, "llm-entities/2" if ex.model else "rules/1", ex.model)
     return gid

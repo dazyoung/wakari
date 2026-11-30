@@ -63,6 +63,12 @@ def cmd_process(s: Settings, args) -> int:
             n = 0
             while await pipeline.run_one(conn, s, models):
                 n += 1
+            from . import entities
+
+            with conn.transaction():
+                removed = entities.gc(conn)
+            if removed:
+                print(f"removed {removed} entities nothing refers to any more")
             failed = conn.execute("SELECT count(*) AS n FROM jobs WHERE status IN ('failed', 'queued')").fetchone()["n"]
             print(f"processed {n} job(s); {failed} failed or waiting to retry")
             return 0
@@ -70,6 +76,29 @@ def cmd_process(s: Settings, args) -> int:
             conn.close()
 
     return asyncio.run(run())
+
+
+def cmd_corrections(s: Settings, args) -> int:
+    from . import entities
+
+    with db.connect(s.database_url) as conn:
+        if args.revert:
+            with conn.transaction():
+                ok = entities.revert(conn, args.revert)
+            print("reverted" if ok else "no such active correction")
+            return 0 if ok else 1
+        if args.set_owner:
+            with conn.transaction():
+                node = entities.ensure_owner(conn, args.set_owner)
+            print(f"owner: {entities.owner(conn)[1] if node else 'not set'}")
+            return 0
+        me = entities.owner(conn)
+        print(f"owner: {me[1] if me else 'not set'}")
+        for r in conn.execute("SELECT c.id, c.applied_at, c.reverted_at, c.summary, d.title FROM corrections c "
+                              "LEFT JOIN documents d ON d.id = c.document_id ORDER BY c.applied_at").fetchall():
+            state = "reverted" if r["reverted_at"] else "active"
+            print(f"{r['id']}  {r['applied_at']:%Y-%m-%d %H:%M}  {state:8}  {r['summary']}  (from: {r['title'] or '-'})")
+    return 0
 
 
 def cmd_add_app(s: Settings, args) -> int:
@@ -124,6 +153,10 @@ def main(argv: list[str] | None = None) -> int:
     pa = pb.add_parser("add-app")
     pa.add_argument("app_id")
     pa.set_defaults(fn=cmd_add_app)
+    pc = sub.add_parser("corrections", help="list graph corrections made by notes, or revert one")
+    pc.add_argument("--revert", metavar="ID")
+    pc.add_argument("--set-owner", metavar="NAME", help="create the owner node if there is none yet")
+    pc.set_defaults(fn=cmd_corrections)
     pe = sub.add_parser("export")
     pe.add_argument("--format", default="nquads", choices=["nquads", "trig", "turtle", "json-ld"])
     pe.set_defaults(fn=cmd_export)

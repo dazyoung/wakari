@@ -224,10 +224,13 @@ def create_app(settings: Settings, models: models_mod.Models | None = None, pool
             LEFT JOIN quads m ON m.p = %(mentions)s AND m.o_md5 = md5(n.s)::uuid AND m.o = n.s
             WHERE ty.p = %(type)s AND ty.o = %(cls)s AND ty.g = %(ents)s
             GROUP BY n.s, n.o HAVING count(DISTINCT m.s) > 0
+              OR EXISTS (SELECT 1 FROM quads r WHERE r.o_md5 = md5(n.s)::uuid AND r.o = n.s AND r.g <> %(ents)s)
+              OR EXISTS (SELECT 1 FROM quads u WHERE u.s = n.s AND u.p = %(owner)s)
             ORDER BY count(DISTINCT m.s) DESC, n.o
             """ + (" LIMIT %(limit)s" if limit else ""),
             {"name": encode(SCHEMA.name), "mentions": encode(SCHEMA.mentions), "type": encode(URIRef(str(PREFIXES["rdf"]) + "type")),
-             "cls": encode(rdf_type), "ents": encode(graph_mod.ENTITIES_GRAPH), "limit": limit},
+             "cls": encode(rdf_type), "ents": encode(graph_mod.ENTITIES_GRAPH), "limit": limit,
+             "owner": encode(PREFIXES["wk"].isOwner)},
         ).fetchall()
         return [{"node": rdfstore.decode(r["node"]), "name": str(rdfstore.decode(r["name"])), "docs": r["docs"]} for r in rows]
 
@@ -417,15 +420,23 @@ def create_app(settings: Settings, models: models_mod.Models | None = None, pool
         def run(conn):
             label, props = label_of(conn, node)
             docs = docs_linked(conn, node, SCHEMA.mentions)
+            if not docs:
+                docs = docs_linked(conn, node, SCHEMA.author)
             t, p = related(conn, [d["id"] for d in docs], node)
-            return label, props, docs, t, p
+            history = conn.execute(
+                "SELECT c.summary, c.applied_at, c.reverted_at, c.document_id, d.title FROM corrections c "
+                "LEFT JOIN documents d ON d.id = c.document_id WHERE c.args::text LIKE %s ORDER BY c.applied_at",
+                (f'%{node}%',),
+            ).fetchall()
+            return label, props, docs, t, p, history
 
-        label, props, docs, rel_topics, rel_people = await db(run)
+        label, props, docs, rel_topics, rel_people, history = await db(run)
         if label is None:
             return page("notfound.html", request, what=kind)
         title = {"person": "Person", "org": "Organisation", "place": "Place"}[kind]
-        return page("entity.html", request, kind=title, label=label, node=node, props=props, docs=docs,
-                    rel_topics=rel_topics, rel_people=rel_people, short=_short)
+        is_owner = any(str(p) == str(PREFIXES["wk"].isOwner) for p, _ in props)
+        return page("entity.html", request, kind=("You" if is_owner else title), label=label, node=node, props=props,
+                    docs=docs, rel_topics=rel_topics, rel_people=rel_people, short=_short, history=history)
 
     async def sparql(request: Request):
         if request.method == "POST":
