@@ -50,6 +50,8 @@ class Settings:
     inbox_poll_seconds: int = 10
     inbox_settle_seconds: int = 45
     blob_dir: Path | None = None
+    capture_inbox_dir: Path | None = None
+    capture_tokens: dict[str, str] = field(default_factory=dict)  # device -> sha256(token)
 
     # Model layer
     embed_provider: str = "ollama"  # ollama | hash
@@ -96,6 +98,9 @@ class Settings:
         s.inbox_settle_seconds = _int("WAKARI_INBOX_SETTLE_SECONDS", s.inbox_settle_seconds)
         blobs = _env("WAKARI_BLOB_DIR")
         s.blob_dir = Path(blobs).expanduser() if blobs else None
+        cap = _env("WAKARI_CAPTURE_INBOX_DIR")
+        s.capture_inbox_dir = Path(cap).expanduser() if cap else None
+        s.capture_tokens = parse_tokens(_env("WAKARI_CAPTURE_TOKENS", "") or "")
 
         s.embed_provider = _env("WAKARI_EMBED_PROVIDER", s.embed_provider)  # type: ignore[assignment]
         s.embed_model = _env("WAKARI_EMBED_MODEL", s.embed_model)  # type: ignore[assignment]

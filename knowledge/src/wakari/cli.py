@@ -101,6 +101,19 @@ def cmd_corrections(s: Settings, args) -> int:
     return 0
 
 
+def cmd_add_device(s: Settings, args) -> int:
+    from .gateway import hash_token
+
+    if not events.APP_ID.match(args.device):
+        print("device name must be lowercase a-z0-9-, max 32 characters", file=sys.stderr)
+        return 2
+    token = "wkc_" + secrets.token_urlsafe(32)
+    print(f"Token for {args.device} (shown once, keep it somewhere safe):\n\n  {token}\n")
+    print("Add this entry to WAKARI_CAPTURE_TOKENS (comma-separated) in your local config:\n")
+    print(f"  {args.device}:{hash_token(token)}")
+    return 0
+
+
 def cmd_add_app(s: Settings, args) -> int:
     from .gateway import hash_token
 
@@ -157,6 +170,10 @@ def main(argv: list[str] | None = None) -> int:
     pc.add_argument("--revert", metavar="ID")
     pc.add_argument("--set-owner", metavar="NAME", help="create the owner node if there is none yet")
     pc.set_defaults(fn=cmd_corrections)
+    pcap = sub.add_parser("capture").add_subparsers(dest="capture_cmd", required=True)
+    pd = pcap.add_parser("add-device", help="create a token for POST /api/capture (e.g. an iOS Shortcut)")
+    pd.add_argument("device")
+    pd.set_defaults(fn=cmd_add_device)
     pe = sub.add_parser("export")
     pe.add_argument("--format", default="nquads", choices=["nquads", "trig", "turtle", "json-ld"])
     pe.set_defaults(fn=cmd_export)

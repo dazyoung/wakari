@@ -34,7 +34,7 @@ from .. import graph as graph_mod
 from .. import models as models_mod
 from .. import bus as bus_mod
 from .. import rdfstore, retrieve, system
-from . import busview, graphview
+from . import busview, capture_api, graphview
 from ..config import Settings
 from ..rdfstore import encode
 from ..vocab import PREFIXES, SCHEMA, SPARQL_PREFIXES, iri, iri_parts, set_iri_base
@@ -559,6 +559,9 @@ def create_app(settings: Settings, models: models_mod.Models | None = None, pool
         except Exception as e:
             return JSONResponse({"error": f"{type(e).__name__}: {e}"}, status_code=400)
 
+    async def api_capture(request: Request):
+        return await capture_api.handle(request, settings, models.chat_for("personal"), track)
+
     async def healthz(request: Request):
         def run(conn):
             conn.execute("SELECT 1")
@@ -604,6 +607,7 @@ def create_app(settings: Settings, models: models_mod.Models | None = None, pool
             Route("/graph", graph_page),
             Route("/graph/data", graph_data),
             Route("/bus/live", bus_live),
+            Route("/api/capture", api_capture, methods=["POST"]),
             Route("/healthz", healthz),
             Mount("/static", StaticFiles(directory=HERE / "static"), name="static"),
         ],
