@@ -4,6 +4,75 @@ Wakari is a local-first "second brain": tools that capture what you say, hear an
 
 This repository currently contains the first piece, **Wakari Capture**.
 
+## Architecture
+
+Wakari is a set of small, local services around one database. Everything runs on your own machine by
+default; cloud services are optional and switchable.
+
+```mermaid
+flowchart LR
+  subgraph Sources
+    CAP["Wakari Capture<br/>(Swift: macOS now, iPhone/iPad later)"]
+    CON["Connectors<br/>Gmail · Google Calendar · Google Drive · local files"]
+    APPS["Your other apps<br/>(any language, any tool that can send HTTP)"]
+  end
+
+  INBOX[("Inbox folder<br/>Markdown files")]
+  GW["Gateway<br/>(Python, HTTP)"]
+
+  subgraph Bus["Event bus"]
+    NATS[["NATS JetStream<br/>CloudEvents 1.0"]]
+  end
+
+  subgraph Core["Knowledge core (Python)"]
+    ING["Ingest<br/>chunk · embed · extract entities, topics, people"]
+    RET["Retrieve<br/>GraphRAG: vector + keyword search, then graph expansion"]
+  end
+
+  subgraph DB["PostgreSQL (one database)"]
+    PGV[("Text chunks + pgvector embeddings")]
+    RDF[("Knowledge graph as RDF triples<br/>SPARQL via rdflib")]
+  end
+
+  MODELS{{"Model layer<br/>Claude API ⇄ local Ollama"}}
+  UI["Ask, browse, people profiles, topic pages"]
+
+  CAP --> INBOX --> NATS
+  CON --> NATS
+  APPS -->|HTTP| GW --> NATS
+  APPS -->|NATS client| NATS
+  NATS --> ING
+  ING --> PGV
+  ING --> RDF
+  ING <--> MODELS
+  RET <--> MODELS
+  PGV --> RET
+  RDF --> RET
+  RET --> UI
+  ING -.->|"wakari.core.* events"| NATS
+```
+
+| Part | What it does | Status | Details |
+|---|---|---|---|
+| **Wakari Capture** | Dictation (and later meetings) transcribed on-device with Whisper, saved as Markdown in an inbox folder. Swift, so code is shared with the iPhone/iPad app later. | Built (macOS) | [below](#wakari-capture-macos) |
+| **Inbox** | A plain folder of Markdown files. Capture never talks to the network; an inbox watcher turns new files into events. | Built | [format](#inbox-file-format) |
+| **Connectors** | Importers for Gmail, Google Calendar, Google Drive and local folders, publishing events for new or changed items. | Planned | |
+| **Event bus** | NATS with JetStream on `localhost`. Every message is a CloudEvent; subjects are `wakari.evt.<app>.<entity>.<verb>`. A small Python HTTP gateway lets any app publish with a `curl`. Holds a 30-day buffer so nothing is lost while a subscriber is offline. | Designed | [event-bus.md](docs/design/event-bus.md), [deploy/bus](deploy/bus) |
+| **Knowledge core** | Python service. Saves every event, then chunks and embeds text, extracts people, places, topics and relationships, and files each item under topics (e.g. work, home, family, holidays). | Designed | [knowledge-store.md](docs/design/knowledge-store.md) |
+| **Storage** | One PostgreSQL database: the raw event log, documents, text chunks with pgvector embeddings, and the knowledge graph as RDF triples (schema.org, FOAF, SKOS, Dublin Core, PROV-O), queried with SPARQL through rdflib. One thing to back up. | Designed | [knowledge-store.md](docs/design/knowledge-store.md) |
+| **Model layer** | One interface over Claude (API) and local models through Ollama, switchable per task. Anything marked `private` only ever goes to a local model. | Planned | |
+| **Retrieval** | GraphRAG: vector and keyword search find relevant chunks, then the graph pulls in the people, topics and events connected to them. Answers cite their sources. | Designed | [knowledge-store.md §7](docs/design/knowledge-store.md#7-reading-graphrag-retrieval) |
+
+### Principles
+
+- **Local-first.** Your data lives in your folders and your database. Nothing listens beyond
+  `localhost` unless you turn it on.
+- **Open standards.** CloudEvents for events, RDF and SPARQL for the graph, Markdown for captures,
+  so your data is never locked into Wakari's own formats.
+- **Bring your own apps.** Anything that can send an HTTP request can feed Wakari; an event with a
+  one-line `text` field is searchable with no code changes in the core.
+- **Your choice of model.** Use Claude, a local model, or both.
+
 ## Wakari Capture (macOS)
 
 A small menu bar app for dictation.
