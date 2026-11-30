@@ -17,6 +17,7 @@ import sys
 from pathlib import Path
 
 from . import db, events, models as models_mod, pipeline, rdfstore
+from . import policy as policy_mod
 from .config import Settings
 from .inbox import capture_event, scan
 from .vocab import set_iri_base
@@ -37,7 +38,7 @@ def cmd_import(s: Settings, args) -> int:
         db.migrate(conn)
         for f in files:
             ev = events.validate(capture_event(f, root, f.read_bytes()))  # created; the record de-duplicates
-            if pipeline.intake(conn, ev) is not None:
+            if pipeline.intake(conn, ev, policy_mod.load(s.config_dir)) is not None:
                 queued += 1
     print(f"{len(files)} file(s) found, {queued} new or changed queued")
     if args.process:
@@ -98,6 +99,32 @@ def cmd_corrections(s: Settings, args) -> int:
                               "LEFT JOIN documents d ON d.id = c.document_id ORDER BY c.applied_at").fetchall():
             state = "reverted" if r["reverted_at"] else "active"
             print(f"{r['id']}  {r['applied_at']:%Y-%m-%d %H:%M}  {state:8}  {r['summary']}  (from: {r['title'] or '-'})")
+    return 0
+
+
+def cmd_digest(s: Settings, args) -> int:
+    from . import digest
+
+    models = models_mod.build(s)
+
+    async def run() -> int:
+        conn = db.connect(s.database_url)
+        try:
+            built = await digest.run_due(conn, s, models, include_current=args.now)
+            print("\n".join(built) if built else "no digests due")
+            return 0
+        finally:
+            conn.close()
+
+    return asyncio.run(run())
+
+
+def cmd_policy(s: Settings, args) -> int:
+    pol = policy_mod.load(s.config_dir)
+    print(f"policy: {pol.source} ({len(pol.rules)} rules incl. defaults)")
+    for i, r in enumerate(pol.rules, 1):
+        print(f"{i:3}. app={r.app or '*'} type={r.type or '*'} -> {r.tier}"
+              + (f" digest={r.digest}" if r.digest else "") + (f" sensitivity>={r.sensitivity}" if r.sensitivity else ""))
     return 0
 
 
@@ -174,6 +201,10 @@ def main(argv: list[str] | None = None) -> int:
     pd = pcap.add_parser("add-device", help="create a token for POST /api/capture (e.g. an iOS Shortcut)")
     pd.add_argument("device")
     pd.set_defaults(fn=cmd_add_device)
+    pdg = sub.add_parser("digest", help="build weekly digests that are due")
+    pdg.add_argument("--now", action="store_true", help="also build the current, unfinished week")
+    pdg.set_defaults(fn=cmd_digest)
+    sub.add_parser("policy", help="show the ingest policy in effect").set_defaults(fn=cmd_policy)
     pe = sub.add_parser("export")
     pe.add_argument("--format", default="nquads", choices=["nquads", "trig", "turtle", "json-ld"])
     pe.set_defaults(fn=cmd_export)

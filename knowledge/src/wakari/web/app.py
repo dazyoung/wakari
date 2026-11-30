@@ -520,8 +520,16 @@ def create_app(settings: Settings, models: models_mod.Models | None = None, pool
 
         stats = await db(extra)
         monitor = await to_thread.run_sync(system.bus, settings.nats_monitor_url)
+        from .. import policy as policy_mod
+
+        def ignored_today(conn):
+            row = conn.execute("SELECT n FROM activity WHERE day = current_date AND kind = 'events ignored by policy'").fetchone()
+            return row["n"] if row else 0
+
+        ignored = await db(ignored_today)
         return page("bus.html", request, view=view, pattern=pattern, source=source, text=text, browse=browse,
-                    stats=stats, monitor=monitor, error=error)
+                    stats=stats, monitor=monitor, error=error, ignored=ignored,
+                    policy_source=policy_mod.load(settings.config_dir).source)
 
     async def bus_live(request: Request):
         pattern = busview.clean_pattern(request.query_params.get("subject"))

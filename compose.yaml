@@ -25,6 +25,8 @@ x-wakari-env: &wakari-env
   ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
   WAKARI_IRI_BASE: ${WAKARI_IRI_BASE:-urn:wakari:}
   WAKARI_OWNER_NAME: ${WAKARI_OWNER_NAME:-}
+  WAKARI_CONFIG_DIR: /config
+  WAKARI_TIMEZONE: ${WAKARI_TIMEZONE:-UTC}
   WAKARI_LOG_LEVEL: ${WAKARI_LOG_LEVEL:-INFO}
 
 services:
@@ -75,6 +77,8 @@ services:
       - ${WAKARI_INBOX_DIR:-./inbox}:/inbox:ro
       # Wakari's own copy of attachments. A named volume, or set WAKARI_BLOB_DIR to a host folder.
       - ${WAKARI_BLOB_DIR:-blobs}:/data/blobs
+      # Local policy (ingest.yaml). Keep secrets out of this folder.
+      - ${WAKARI_POLICY_DIR:-./config}:/config:ro
     depends_on:
       postgres: { condition: service_healthy }
       nats: { condition: service_healthy }
@@ -108,6 +112,7 @@ services:
       WAKARI_BLOB_DIR: /data/blobs
     volumes:
       - ${WAKARI_BLOB_DIR:-blobs}:/data/blobs:ro
+      - ${WAKARI_POLICY_DIR:-./config}:/config:ro
       # POST /api/capture writes new notes here (only with WAKARI_CAPTURE_TOKENS set). Never edits files.
       - ${WAKARI_INBOX_DIR:-./inbox}:/inbox
     ports:

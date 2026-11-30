@@ -21,6 +21,7 @@ from psycopg.types.json import Jsonb
 
 from . import attachments as att_mod
 from . import chunking, db, entities, events, extract, graph
+from . import policy as policy_mod
 from .config import Settings
 from .inbox import CAPTURE_PREFIX, parse_capture
 from .models import Models
@@ -36,18 +37,23 @@ CORE_SOURCE = "/apps/core"
 # -- phase 1 ------------------------------------------------------------------------------------
 
 
-def intake(conn: psycopg.Connection, ev: dict[str, Any]) -> int | None:
-    """Store one validated envelope and queue it. Returns the job id, or None if not queued
-    (duplicate, ephemeral, or the core's own event). Commits."""
+def intake(conn: psycopg.Connection, ev: dict[str, Any], pol: policy_mod.Policy | None = None) -> int | None:
+    """Apply the ingest policy to one validated envelope: drop it (ignore), store it (log), or store
+    it and queue a job (index, extract). Returns the job id, or None if nothing was queued. Commits."""
+    decision = (pol or policy_mod.load()).decide(ev)
+    if decision.tier == "ignore":
+        from .system import bump
+
+        with conn.transaction():
+            bump(conn, "events ignored by policy")
+        return None
     with conn.transaction():
         row = conn.execute(
-            "INSERT INTO events (source, id, type, time, envelope) VALUES (%s, %s, %s, %s, %s) "
+            "INSERT INTO events (source, id, type, time, envelope, tier, digest) VALUES (%s, %s, %s, %s, %s, %s, %s) "
             "ON CONFLICT (source, id) DO NOTHING RETURNING pk",
-            (ev["source"], ev["id"], ev["type"], events.parse_time(ev), Jsonb(ev)),
+            (ev["source"], ev["id"], ev["type"], events.parse_time(ev), Jsonb(ev), decision.tier, decision.digest),
         ).fetchone()
-        if row is None:
-            return None
-        if ev.get("retention") == "ephemeral" or ev["source"] == CORE_SOURCE:
+        if row is None or decision.tier == "log":
             return None
         job = conn.execute("INSERT INTO jobs (event_pk) VALUES (%s) RETURNING id", (row["pk"],)).fetchone()
     return job["id"]  # type: ignore[index]
@@ -183,6 +189,8 @@ def handle_generic(ev: dict[str, Any], settings: Settings) -> DocInput:
     if not title:
         title = body.splitlines()[0][:80] if body else ev["type"]
     hints = [ev["topichint"]] if isinstance(ev.get("topichint"), str) else []
+    url = data.get("url") if isinstance(data, dict) else None
+    url = url if isinstance(url, str) and url.startswith(("http://", "https://")) else None
     return DocInput(
         source_key=f"event:{ev['source']}:{ev['id']}",
         kind="observation",
@@ -192,7 +200,8 @@ def handle_generic(ev: dict[str, Any], settings: Settings) -> DocInput:
         sensitivity=_sensitivity(ev),
         app_id=events.app_id_of(ev["source"]),
         topic_hints=hints,
-        metadata={"type": ev["type"], "subject": ev.get("subject")},
+        content_uri=url,
+        metadata={"type": ev["type"], "subject": ev.get("subject"), **({"url": url} if url else {})},
     )
 
 
@@ -221,7 +230,21 @@ async def process_event(conn: psycopg.Connection, settings: Settings, models: Mo
         raise LookupError(f"event {event_pk} not found")
     conn.commit()  # don't hold a transaction open across model calls
     ev = row["envelope"]
+    decision = policy_mod.load(settings.config_dir).decide(ev)
+    if decision.tier in ("ignore", "log"):
+        # The policy changed since intake (e.g. when re-processing): nothing to index.
+        return Processed(doc_id="", chunks=0, topics=[], people=[], skipped=True)
     doc_in = handler_for(ev["type"])(ev, settings)
+    if policy_mod.SENSITIVITY_ORDER[decision.sensitivity] > policy_mod.SENSITIVITY_ORDER.get(doc_in.sensitivity, 1):
+        doc_in.sensitivity = decision.sensitivity
+    if decision.topic and decision.topic not in doc_in.topic_hints:
+        doc_in.topic_hints.append(decision.topic)
+    return await index_document(conn, settings, models, doc_in, event_pk, decision.tier == "extract")
+
+
+async def index_document(conn: psycopg.Connection, settings: Settings, models: Models, doc_in: DocInput,
+                         event_pk: int | None, do_extract: bool = True) -> Processed:
+    """Chunk, embed, optionally extract, and write one document with its chunks and triples."""
 
     texts = chunking.chunk_text(doc_in.body, settings.chunk_tokens, settings.chunk_overlap) if doc_in.body.strip() else []
     owners: list[int | None] = [None] * len(texts)  # which attachment each chunk came from
@@ -236,7 +259,7 @@ async def process_event(conn: psycopg.Connection, settings: Settings, models: Mo
     )
 
     ex = extract.Extraction()
-    extractor = models.extractor_for(doc_in.sensitivity)
+    extractor = models.extractor_for(doc_in.sensitivity) if do_extract else None
     known: list[dict[str, Any]] = []
     owner = None
     if extractor is not None and extract_text.strip():
@@ -252,7 +275,7 @@ async def process_event(conn: psycopg.Connection, settings: Settings, models: Mo
         existing = conn.execute(
             "SELECT id, event_pk FROM documents WHERE source_key = %s FOR UPDATE", (doc_in.source_key,)
         ).fetchone()
-        if existing and existing["event_pk"] is not None and existing["event_pk"] > event_pk:
+        if existing and event_pk is not None and existing["event_pk"] is not None and existing["event_pk"] > event_pk:
             # A newer version of this item is already indexed (e.g. when re-processing history).
             log.info("event %s superseded by %s for %s; skipped", event_pk, existing["event_pk"], doc_in.source_key)
             return Processed(doc_id=existing["id"], chunks=0, topics=[], people=[], skipped=True)

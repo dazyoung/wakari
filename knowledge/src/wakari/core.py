@@ -17,6 +17,7 @@ import signal
 from nats.errors import TimeoutError as NatsTimeout
 
 from . import bus, db, events, models as models_mod, pipeline
+from . import policy as policy_mod
 from .config import Settings
 from .inbox import watch
 from .vocab import set_iri_base
@@ -52,7 +53,7 @@ async def intake_loop(js, settings: Settings, stop: asyncio.Event) -> None:
                     await msg.ack()
                     continue
                 try:
-                    pipeline.intake(conn, ev)
+                    pipeline.intake(conn, ev, policy_mod.load(settings.config_dir))
                 except Exception:
                     log.exception("intake failed; will be redelivered")
                     conn.rollback()
@@ -118,6 +119,9 @@ async def run(settings: Settings) -> None:
     tasks = [asyncio.create_task(intake_loop(js, settings, stop), name="intake")]
     for i in range(max(1, settings.workers)):
         tasks.append(asyncio.create_task(pipeline.worker(settings, models, stop, on_indexed), name=f"worker-{i}"))
+    from . import digest as digest_mod
+
+    tasks.append(asyncio.create_task(digest_mod.loop(settings, models, stop), name="digests"))
     if settings.inbox_dir:
         wconn = await db.aconnect(settings.database_url)
         tasks.append(asyncio.create_task(watch(wconn, settings.inbox_dir, publish, settings.inbox_poll_seconds, stop,

@@ -38,6 +38,16 @@
 </section>
 </div>
 
+<h2>Ingest policy, last 30 days</h2>
+<p class="meta">What the knowledge core did with each app's events: <strong>log</strong> = stored and rolled into a weekly digest,
+<strong>index</strong> = searchable, <strong>extract</strong> = searchable and added to the graph. Ignored events aren't stored
+({{ fmt_num(ignored) }} today). Rules: {{ policy_source }}.</p>
+<table class="grid wide">
+  <tr><th>App</th><th>Tier</th><th class="num">Events</th><th>Latest</th></tr>
+  {% for p in stats.policy_view %}<tr><td>{{ p.app }}</td><td>{{ p.tier }}</td><td class="num">{{ fmt_num(p.n) }}</td><td class="meta">{{ fmt_date(p.latest) }}</td></tr>
+  {% else %}<tr><td colspan="4" class="empty">No events yet.</td></tr>{% endfor %}
+</table>
+
 <h2>Live</h2>
 <div class="live">
   <div class="row">

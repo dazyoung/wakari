@@ -142,6 +142,25 @@ If `data` has a top-level string field named `text`, the knowledge core treats i
 human-readable summary of the event and indexes it directly. This is what lets a brand new app get
 useful search results **without any code in the core** (§7.3). **(guess)**
 
+A top-level string `url` (http or https) is the **link back** to the item in the publishing app.
+The core keeps it with the document, shows it in the explorer, cites it in answers and digests,
+and does not copy the app's data: the app stays the source of truth.
+
+### 3.5 Ingest policy (what the core does with an event)
+
+The knowledge core decides per publishing app and event type, from a local policy file
+(`ingest.yaml`, see knowledge/README.md), what each event is worth:
+
+| Tier | What happens |
+|---|---|
+| `ignore` | Dropped at intake (still in the bus's 30-day buffer). |
+| `log` | Stored in `events` only; rolled into a weekly digest document per app and group. |
+| `index` | A searchable document from `text` (local embeddings), no extraction. Default for unknown apps. |
+| `extract` | Indexed, then topics, people and relationships extracted into the graph. |
+
+The publisher can hint with `retention: ephemeral` (caps the tier at `log`), but the policy has the
+final say, so each person's Wakari can choose differently without changing the app.
+
 ## 4. Subjects
 
 ### 4.1 Naming
@@ -442,7 +461,8 @@ A step-by-step for anyone connecting their own app.
        )
    ```
 
-5. **Include a `text` field** with a one-line human summary. That's all the core needs to make the
+5. **Include a `text` field** with a one-line human summary, and a `url` back to the item in your
+   app when there is one. That's all the core needs to make the
    event searchable.
 6. **Make retries safe:** generate the `id` once per real-world fact and reuse it on retry.
 7. **Optional: publish a JSON Schema** and set `dataschema`, so others can build on your events.

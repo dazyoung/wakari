@@ -95,6 +95,8 @@ All settings are environment variables (a `_FILE` suffix reads the value from a 
 | `WAKARI_WEB_HOST` / `_PORT` | `127.0.0.1` / `8476` | |
 | `WAKARI_WEB_BASE_PATH` | empty | e.g. `/wakari`. |
 | `WAKARI_IRI_BASE` | `urn:wakari:` | |
+| `WAKARI_CONFIG_DIR` | unset | Folder with `ingest.yaml`. In Docker, a host folder mounted at `/config`. |
+| `WAKARI_TIMEZONE` | `UTC` | Where weeks start and end for digests, e.g. `Europe/Berlin`. |
 | `WAKARI_NATS_MONITOR_URL` | unset | NATS monitoring endpoint (e.g. `http://127.0.0.1:8222`), shown on the System page. |
 
 ### Models and privacy
@@ -132,6 +134,33 @@ the front matter. When a note is ingested:
 - In the graph each file is a `schema:MediaObject` (or `schema:ImageObject`) linked from the note
   with `schema:associatedMedia`; chunks from it carry `prov:wasDerivedFrom` the attachment.
 - The explorer lists attachments on the note's page and serves Wakari's copy.
+
+### Ingest policy and weekly digests
+
+Each publishing app's events get a tier (`ignore`, `log`, `index`, `extract`; event-bus.md §3.5)
+from `ingest.yaml` in `WAKARI_CONFIG_DIR` (or the file named by `WAKARI_INGEST_POLICY`). Rules are
+matched top down on the app id and event type (globs); the first match wins, then the defaults:
+Wakari's own captures, mail, calendar and files are extracted, anything else is indexed. The file is
+re-read when it changes, and `wakari policy` shows what is in effect.
+
+```yaml
+- app: example-fitness
+  type: "*.record.set.*"       # personal records: into the graph
+  tier: extract
+- app: example-fitness           # everything else from this app: weekly digest only
+  tier: log
+  digest: fitness
+  sensitivity: private           # treat as at least private: local models only
+  topic: Health
+- app: example-home
+  tier: ignore
+```
+
+`log`-tier events roll up into one document per app, digest group and ISO week
+(`digest:<app>:<group>:<week>`), built once the week ends (in `WAKARI_TIMEZONE`, default UTC) and
+rebuilt if late events arrive. It lists each event's `text` by day with its `url` as a link back, and
+is indexed (or extracted with `digest_tier: extract`). `wakari digest --now` builds the current week
+too. The Bus page shows, per app, how many events landed in each tier.
 
 ### You, and correcting the graph by note
 

@@ -3,7 +3,7 @@
 {% block content %}
 <article class="doc">
   <h1>{{ d.title or 'Untitled' }}</h1>
-  <p class="meta">{{ d.kind }} · {{ fmt_date(d.created_at) }} · {{ d.sensitivity }}{% if d.metadata.inbox_path %} · {{ d.metadata.inbox_path }}{% endif %} · <a href="{{ url('/graph') }}?node={{ doc_iri|urlencode }}">Show in graph</a></p>
+  <p class="meta">{{ d.kind }} · {{ fmt_date(d.created_at) }} · {{ d.sensitivity }}{% if d.metadata.inbox_path %} · {{ d.metadata.inbox_path }}{% endif %} · <a href="{{ url('/graph') }}?node={{ doc_iri|urlencode }}">Show in graph</a>{% if d.metadata.url and (d.metadata.url.startswith('http://') or d.metadata.url.startswith('https://')) %} · <a href="{{ d.metadata.url }}" rel="noopener noreferrer">Open in {{ d.metadata.get('app') or 'app' }} ↗</a>{% endif %}</p>
   {% if links %}
   <ul class="chips">{% for l in links %}<li><span class="rel">{{ l.rel }}</span> {{ node_link(l.node, l.label) }}</li>{% endfor %}</ul>
   {% endif %}

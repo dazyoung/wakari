@@ -100,6 +100,9 @@ async def test_generic_event_and_private_routing(conn, settings, sample_text):
     from wakari.models import HashEmbedder, Models
 
     models = Models(embedder=HashEmbedder(), chat=cloud, extractor=cloud, local_chat=local)
+    settings.config_dir = settings.inbox_dir.parent / "config"
+    settings.config_dir.mkdir()
+    (settings.config_dir / "ingest.yaml").write_text("- app: example-fitness\n  tier: extract\n")
     ev = events.validate(events.fill_defaults({
         "type": "org.example.fitness.workout.completed.v1", "sensitivity": "private",
         "data": {"text": "Morning 5k run, 31 minutes.", "distance_m": 5120},
