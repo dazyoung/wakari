@@ -1,0 +1,43 @@
+# Wakari event bus with Docker Compose.
+#   cp auth.example.conf auth.conf   # then set real bcrypt hashes
+#   docker compose up -d
+#   nats stream add --config streams/wakari-events.json --user knowledge-core --password ...
+#
+# Ports are published on 127.0.0.1 only. Do not change that without reading design §8.
+name: wakari-bus
+
+services:
+  nats:
+    image: nats:2.11-alpine
+    command: ["-c", "/etc/nats/nats-server.docker.conf"]
+    ports:
+      - "127.0.0.1:4222:4222"   # clients
+      - "127.0.0.1:8222:8222"   # monitoring
+    volumes:
+      - ./nats-server.docker.conf:/etc/nats/nats-server.docker.conf:ro
+      - ./auth.conf:/etc/nats/auth.conf:ro
+      - nats-data:/data
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8222/healthz?js-enabled-only=true"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+    restart: unless-stopped
+
+  # The HTTP gateway (design §5.1, Python) is not built yet. Sketch of how it will slot in:
+  # gateway:
+  #   image: ghcr.io/OWNER/wakari-gateway:latest
+  #   environment:
+  #     WAKARI_NATS_URL: nats://nats:4222
+  #     WAKARI_NATS_USER: gateway
+  #     WAKARI_NATS_PASSWORD_FILE: /run/secrets/gateway_nats_password
+  #     WAKARI_GATEWAY_TOKENS_FILE: /etc/wakari/gateway-tokens.conf   # app-id -> token hash
+  #   ports:
+  #     - "127.0.0.1:7480:7480"
+  #   depends_on:
+  #     nats:
+  #       condition: service_healthy
+  #   restart: unless-stopped
+
+volumes:
+  nats-data:
