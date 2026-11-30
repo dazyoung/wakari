@@ -22,7 +22,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private let settings = CaptureSettings()
     private lazy var model = CaptureModel(settings: settings, device: "mac", captureApp: "wakari-capture/\(appVersion)")
-    private let combo = HotKey.Combo.default
+    private let shortcut = ShortcutSettings()
+    private var combo: HotKey.Combo { shortcut.combo }
     private var statusItem: NSStatusItem!
     private var panel: NSPanel!
     private var settingsWindow: NSWindow?
@@ -34,9 +35,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         setUpStatusItem()
         setUpPanel()
 
-        hotKey = HotKey(combo) { [weak self] in self?.hotKeyPressed() }
-        if hotKey == nil {
-            model.errorMessage = "Couldn't register \(combo.label); another app may be using it."
+        shortcut.apply = { [weak self] combo in self?.registerHotKey(combo) ?? false }
+        shortcut.suspend = { [weak self] suspended in
+            guard let self else { return }
+            if suspended { self.hotKey = nil } else { _ = self.registerHotKey(self.shortcut.combo) }
+        }
+        if !registerHotKey(combo) {
+            model.errorMessage = "Couldn't register \(combo.label); another app may be using it. Pick another shortcut in Settings."
         }
 
         model.$phase
@@ -106,6 +111,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     @objc private func menuToggle() { hotKeyPressed() }
+
+    /// Replaces the global shortcut. Returns false if it couldn't be registered.
+    private func registerHotKey(_ combo: HotKey.Combo) -> Bool {
+        hotKey = nil // unregister the old one first
+        guard let key = HotKey(combo, action: { [weak self] in self?.hotKeyPressed() }) else { return false }
+        hotKey = key
+        viewState.hotkeyLabel = combo.label
+        return true
+    }
 
     @objc private func showHistory() {
         viewState.tab = .history
@@ -258,7 +272,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if settingsWindow == nil {
             let host = NSHostingController(rootView: SettingsView(
                 settings: settings,
-                hotkeyLabel: combo.label,
+                shortcut: shortcut,
                 onChange: { [weak self] in self?.model.applySettings() },
                 onDone: { [weak self] in self?.settingsWindow?.close() }
             ))

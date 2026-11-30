@@ -39,6 +39,8 @@ public final class CaptureViewState: ObservableObject {
     @Published public var tab: CaptureView.Tab = .capture
     @Published public var historySelection: URL?
     @Published public var historySearch = ""
+    /// Overrides `CaptureShell.hotkeyLabel` when the shortcut changes at runtime.
+    @Published public var hotkeyLabel: String?
     @Published var isDropTargeted = false
 
     public init() {}
@@ -53,7 +55,7 @@ public struct CaptureView: View {
     var shell: CaptureShell
     @ObservedObject var state: CaptureViewState
 
-    var hotkeyLabel: String { shell.hotkeyLabel }
+    var hotkeyLabel: String { state.hotkeyLabel ?? shell.hotkeyLabel }
 
     public init(model: CaptureModel, shell: CaptureShell, state: CaptureViewState) {
         self.model = model

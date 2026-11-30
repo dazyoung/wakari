@@ -5,13 +5,35 @@ import Foundation
 /// Unlike an NSEvent global monitor this needs no Accessibility permission, and it swallows the
 /// keystroke so it doesn't reach the frontmost app.
 final class HotKey {
-    struct Combo {
+    struct Combo: Codable, Equatable {
         var keyCode: UInt32
         var modifiers: UInt32 // Carbon flags: cmdKey, optionKey, controlKey, shiftKey
-        var label: String
+        /// What the key prints, e.g. "D" or "Space". Stored because it depends on the keyboard layout.
+        var keyName: String
 
-        /// ⌃⌥D. Guess: unlikely to clash with common shortcuts. Make configurable later.
-        static let `default` = Combo(keyCode: UInt32(kVK_ANSI_D), modifiers: UInt32(controlKey | optionKey), label: "⌃⌥D")
+        /// ⌃⌥D: unlikely to clash with common shortcuts. Changeable in Settings.
+        static let `default` = Combo(keyCode: UInt32(kVK_ANSI_D), modifiers: UInt32(controlKey | optionKey), keyName: "D")
+
+        var label: String {
+            var s = ""
+            if modifiers & UInt32(controlKey) != 0 { s += "⌃" }
+            if modifiers & UInt32(optionKey) != 0 { s += "⌥" }
+            if modifiers & UInt32(shiftKey) != 0 { s += "⇧" }
+            if modifiers & UInt32(cmdKey) != 0 { s += "⌘" }
+            return s + keyName
+        }
+
+        private static let defaultsKey = "hotkey.combo"
+
+        static func load(from defaults: UserDefaults = .standard) -> Combo {
+            guard let data = defaults.data(forKey: defaultsKey),
+                  let combo = try? JSONDecoder().decode(Combo.self, from: data) else { return .default }
+            return combo
+        }
+
+        func save(to defaults: UserDefaults = .standard) {
+            if let data = try? JSONEncoder().encode(self) { defaults.set(data, forKey: Self.defaultsKey) }
+        }
     }
 
     private var ref: EventHotKeyRef?

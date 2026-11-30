@@ -5,7 +5,7 @@ import WakariSummary
 
 struct SettingsView: View {
     @ObservedObject var settings: CaptureSettings
-    var hotkeyLabel: String
+    @ObservedObject var shortcut: ShortcutSettings
     var onChange: () -> Void
     var onDone: () -> Void
 
@@ -94,7 +94,9 @@ struct SettingsView: View {
                 }
             }
             Section("Shortcut") {
-                LabeledContent("Start / stop dictation", value: hotkeyLabel)
+                LabeledContent("Start / stop dictation") {
+                    ShortcutRecorderView(shortcut: shortcut)
+                }
             }
         }
         .formStyle(.grouped)

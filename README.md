@@ -77,7 +77,7 @@ flowchart LR
 
 A small menu bar app for dictation.
 
-- Press **⌃⌥D** anywhere to start talking; press it again to stop.
+- Press **⌃⌥D** anywhere to start talking; press it again to stop. You can change the shortcut in Settings.
 - Your speech is transcribed **on your Mac** with [Whisper](https://github.com/openai/whisper) via [WhisperKit](https://github.com/argmaxinc/WhisperKit) (Core ML / Neural Engine). Audio is never uploaded and never written to disk.
 - A floating panel shows the live transcript beside a **Notes** box and **Attachments**, plus an optional **Topic**.
 - Attach files and screenshots as you go: drag them onto the panel, use **File…**, take a **Screenshot** (drag out an area, or press Space for a window), or **Paste** an image or file you copied.
@@ -129,6 +129,7 @@ Transcription always runs on your Mac. Summaries depend on the provider you pick
 | Model | Whisper Base (English) | Small (English) and Large v3 Turbo (multilingual) are also offered. |
 | Language | English | Only used by multilingual models. |
 | Free memory after | 15 minutes idle | Unloads the model; it reloads on the next recording. |
+| Shortcut | ⌃⌥D | Click it in Settings and press a new combination (it needs ⌘, ⌃ or ⌥, or a function key). |
 | Summaries | Claude | Claude (Anthropic API key, stored in the Keychain), Ollama (local server and model) or Off. |
 
 Environment overrides: `WAKARI_MODELS_DIR` changes where models are stored, and `ANTHROPIC_API_KEY` is used when no key is saved in Settings. Defaults can be overridden at launch, e.g. `--args -inbox.folder /some/path`.
@@ -213,7 +214,6 @@ Not built yet:
 
 - iPhone / iPad capture app reusing `WakariCaptureUI`
 - Meeting capture (Zoom, Meet, Teams) from system audio, as a second audio source behind `LiveTranscriber`
-- A configurable hotkey
 - The knowledge core that ingests the inbox (search, embeddings)
 
 ## License
