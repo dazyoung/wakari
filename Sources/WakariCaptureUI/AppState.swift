@@ -21,6 +21,12 @@ public final class AppViewState: ObservableObject {
     @Published public var hotkeyLabel: String
     @Published var isDropTargeted = false
 
+    /// The capture being edited, and the edited text (only while editing).
+    @Published public var editingURL: URL?
+    @Published public var editTopic = ""
+    @Published public var editTranscript = ""
+    @Published public var editNotes = ""
+
     public init(hotkeyLabel: String) {
         self.hotkeyLabel = hotkeyLabel
     }

@@ -73,6 +73,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 viewState.route = .entry(first.url)
                 try? await Task.sleep(nanoseconds: 800_000_000)
                 Snapshot.write(window.contentView!, to: folder.appendingPathComponent("entry.png"))
+                viewState.editTopic = first.capture.cleanTopic ?? ""
+                viewState.editTranscript = first.capture.transcript
+                viewState.editNotes = first.capture.notes
+                viewState.editingURL = first.url
+                try? await Task.sleep(nanoseconds: 800_000_000)
+                Snapshot.write(window.contentView!, to: folder.appendingPathComponent("edit.png"))
+                viewState.editingURL = nil
             }
             viewState.route = .settings
             try? await Task.sleep(nanoseconds: 800_000_000)

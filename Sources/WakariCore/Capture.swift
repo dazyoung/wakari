@@ -35,6 +35,8 @@ public struct Capture: Codable, Sendable, Equatable {
     public var summary: String?
     /// Which model wrote `summary`, e.g. "claude-opus-5-5" or "ollama/llama3.2".
     public var summaryModel: String?
+    /// When the capture was last edited by hand, if ever.
+    public var editedAt: Date?
 
     public init(
         id: UUID = UUID(),
@@ -51,7 +53,8 @@ public struct Capture: Codable, Sendable, Equatable {
         captureApp: String,
         attachments: [CaptureAttachment] = [],
         summary: String? = nil,
-        summaryModel: String? = nil
+        summaryModel: String? = nil,
+        editedAt: Date? = nil
     ) {
         self.id = id
         self.source = source
@@ -68,6 +71,7 @@ public struct Capture: Codable, Sendable, Equatable {
         self.attachments = attachments
         self.summary = summary
         self.summaryModel = summaryModel
+        self.editedAt = editedAt
     }
 
     public var duration: TimeInterval { max(0, endedAt.timeIntervalSince(startedAt)) }

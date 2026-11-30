@@ -122,7 +122,7 @@ public struct AppShellView: View {
             shell.settingsView()
         case .entry(let url):
             if let entry = model.history.first(where: { $0.url == url }) {
-                EntryView(entry: entry, model: model, shell: shell)
+                EntryView(entry: entry, model: model, state: state, shell: shell)
                     .id(url)
             } else {
                 emptyDetail

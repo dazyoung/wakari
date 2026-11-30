@@ -49,6 +49,9 @@ public enum MarkdownRenderer {
         fm.append("started: \(iso(capture.startedAt, timeZone))")
         fm.append("ended: \(iso(capture.endedAt, timeZone))")
         fm.append("duration_seconds: \(Int(capture.duration.rounded()))")
+        if let edited = capture.editedAt {
+            fm.append("edited: \(iso(edited, timeZone))")
+        }
         if let topic = capture.cleanTopic {
             fm.append("topic: \(yamlString(topic))")
         }

@@ -59,7 +59,8 @@ public enum CaptureDocument {
             captureApp: fields["capture_app"] ?? "",
             attachments: attachments,
             summary: sections["Summary"],
-            summaryModel: fields["summary_model"]
+            summaryModel: fields["summary_model"],
+            editedAt: fields["edited"].flatMap { iso.date(from: $0) }
         )
     }
 

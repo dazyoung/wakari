@@ -87,7 +87,7 @@ A menu bar app for dictation, with a main window for your captures.
 - Attach files and screenshots as you go: drag them onto the panel, use **File…**, take a **Screenshot** (drag out an area, or press Space for a window), or **Paste** an image or file you copied.
 - When you stop, the session is saved as one Markdown file in your **inbox folder** (default `~/Wakari/Inbox`), with attachments in a folder beside it.
 - A **summary** is then generated and added at the end of the file, using Claude or a local model through Ollama (see Settings).
-- Select a capture in the sidebar to read its transcript, notes, attachments and summary, or to regenerate the summary. Settings is at the bottom of the sidebar.
+- Select a capture in the sidebar to read its transcript, notes, attachments and summary, or to regenerate the summary. Click **Edit** (⌘E) to fix misheard words or names in the title, transcript or notes; Save (⌘S) updates the file and rewrites the summary. Settings is at the bottom of the sidebar.
 
 Click the menu bar icon to open or hide the window. Right-click it for Start/Stop, Open Wakari, Open Inbox Folder, Settings and Quit. While the window is open, Wakari also shows in the Dock and ⌘Tab.
 
@@ -197,6 +197,7 @@ Usage-based pricing could suit the consulting offer.
 | `status` | Always `inbox` when written. An ingester may change or move the file once processed. |
 | `started` / `ended` | ISO 8601 with the local UTC offset. |
 | `topic` | Present only when you typed one. |
+| `edited` | When the capture was last edited by hand in Wakari Capture. The `id` never changes, so an ingester can update the same capture. |
 | `## Notes` | Present only when you typed notes. |
 | `attachments` / `## Attachments` | Present only when files were attached. Paths are relative to the Markdown file; the files live in `<file name>.assets/`. |
 | `summary_model` / `## Summary` | Present once a summary has been generated. The summary is always the last section, and Wakari Capture rewrites the file to add or replace it. |

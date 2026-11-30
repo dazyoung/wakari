@@ -265,6 +265,38 @@ public final class CaptureModel: ObservableObject {
         }
     }
 
+    /// Saves hand edits to a capture's title, transcript and notes back into its Markdown file.
+    /// Everything else (id, times, attachments, front matter) is kept, so the knowledge core sees the
+    /// same capture and simply re-indexes it. The summary is regenerated if the text changed.
+    @discardableResult
+    public func saveEdits(to url: URL, topic: String, transcript: String, notes: String) -> Bool {
+        do {
+            guard var capture = try CaptureDocument.read(url) else {
+                summaryErrors[url] = "Couldn't read this capture to save your changes."
+                return false
+            }
+            let trimmedTopic = topic.trimmingCharacters(in: .whitespacesAndNewlines)
+            let newTranscript = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
+            let newNotes = notes.trimmingCharacters(in: .whitespacesAndNewlines)
+            let textChanged = newTranscript != capture.transcript || newNotes != capture.notes
+            guard textChanged || trimmedTopic != (capture.cleanTopic ?? "") else { return true }
+
+            capture.topic = trimmedTopic.isEmpty ? nil : trimmedTopic
+            capture.transcript = newTranscript
+            capture.notes = newNotes
+            capture.editedAt = Date()
+            try InboxWriter.update(capture, at: url)
+            refreshHistory()
+            if textChanged, capture.summary != nil || settings.summaryProvider != .off {
+                summarize(url, automatic: true)
+            }
+            return true
+        } catch {
+            summaryErrors[url] = "Couldn't save your changes: \(error.localizedDescription)"
+            return false
+        }
+    }
+
     /// Generate (or regenerate) the summary for a saved capture and write it into the file.
     /// `automatic` is true right after recording: then a missing API key is only a gentle hint.
     public func summarize(_ url: URL, automatic: Bool = false) {

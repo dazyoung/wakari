@@ -86,3 +86,11 @@ private func capture() -> Capture {
         try await ClaudeSummarizer(apiKey: "").summarize(capture())
     }
 }
+
+@Test func editedTimestampRoundTrips() throws {
+    var c = capture()
+    c.editedAt = start.addingTimeInterval(3600)
+    let md = MarkdownRenderer.render(c, timeZone: utc)
+    #expect(md.contains("duration_seconds: 95\nedited: 2026-11-30T13:11:06Z\n"))
+    #expect(try #require(CaptureDocument.parse(md)) == c)
+}
