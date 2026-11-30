@@ -23,9 +23,11 @@ EDGE_LABELS = {
     str(SKOS.broader): "broader",
     str(SKOS.inScheme): "in scheme",
     str(WK.publishedBy): "published by",
+    str(SCHEMA.author): "by",
+    str(SCHEMA.about): "about",
 }
-# Overview edges: what connects notes to the things they're about.
-OVERVIEW_PREDICATES = [SCHEMA.mentions, DCTERMS.subject, SCHEMA.associatedMedia]
+# Overview edges: what connects notes to the things they're about, and who wrote them.
+OVERVIEW_PREDICATES = [SCHEMA.mentions, DCTERMS.subject, SCHEMA.associatedMedia, SCHEMA.author, SCHEMA.about]
 # Edges never drawn when expanding a node (bookkeeping, not knowledge).
 HIDDEN_PREDICATES = {str(RDF.type), str(SKOS.inScheme), str(PROV.wasGeneratedBy)}
 PAGES = {"doc": "/doc/", "topic": "/topic/", "person": "/entity/person/", "org": "/entity/org/",
@@ -47,6 +49,10 @@ def short(node: str) -> str:
 
 
 def edge_label(p: str) -> str:
+    from ..entities import RELATION_PREDICATES
+
+    if p in RELATION_PREDICATES:
+        return RELATION_PREDICATES[p].replace("_", " ")
     return EDGE_LABELS.get(p) or short(p).split(":")[-1]
 
 
@@ -68,12 +74,23 @@ def labels(conn: psycopg.Connection, nodes: list[str]) -> dict[str, str]:
     return {n: v[1] for n, v in best.items()}
 
 
-def _node(n: str, label: str | None, base: str) -> dict[str, Any]:
+def _node(n: str, label: str | None, base: str, owner: str | None = None) -> dict[str, Any]:
     kind = kind_of(n)
     parts = iri_parts(n)
     page = base + PAGES[kind] + parts[1] if parts and kind in PAGES else None
     text = label or (f"chunk {parts[1][-6:]}" if kind == "chunk" and parts else short(n))
-    return {"data": {"id": n, "label": text[:60], "full": text, "kind": kind, "page": page}}
+    data = {"id": n, "label": text[:60], "full": text, "kind": kind, "page": page}
+    if owner and n == owner:
+        data["owner"] = True
+        data["label"] = f"You · {text[:50]}"
+    return {"data": data}
+
+
+def _owner(conn) -> str | None:
+    from ..entities import owner
+
+    me = owner(conn)
+    return str(me[0]) if me else None
 
 
 def elements(conn: psycopg.Connection, triples: list[tuple[str, str, str]], base: str,
@@ -81,7 +98,8 @@ def elements(conn: psycopg.Connection, triples: list[tuple[str, str, str]], base
     """Turn (s, p, o) IRI triples into Cytoscape elements, with labels and types."""
     nodes: list[str] = list(dict.fromkeys([*extra_nodes, *(t[0] for t in triples), *(t[2] for t in triples)]))
     names = labels(conn, nodes)
-    out_nodes = [_node(n, names.get(n), base) for n in nodes]
+    me = _owner(conn)
+    out_nodes = [_node(n, names.get(n), base, me) for n in nodes]
     out_edges = []
     seen = set()
     for s, p, o in triples:
@@ -113,6 +131,16 @@ def overview(conn: psycopg.Connection, base: str, limit_docs: int = 200, topic: 
         (doc_nodes, [encode(p) for p in OVERVIEW_PREDICATES]),
     ).fetchall()
     triples = [(r["s"][1:-1], r["p"][1:-1], r["o"][1:-1]) for r in rows if r["o"].startswith("<")]
+    # Relationships between the people, places and organisations on screen (spouse, lives in, …).
+    from ..entities import RELATION_PREDICATES
+
+    ents = list({t[2] for t in triples if kind_of(t[2]) in ("person", "org", "place")})
+    if ents:
+        rel_rows = conn.execute(
+            "SELECT DISTINCT s, p, o FROM quads WHERE s = ANY(%s) AND p = ANY(%s) AND left(o, 1) = '<'",
+            ([f"<{e}>" for e in ents], [f"<{p}>" for p in RELATION_PREDICATES]),
+        ).fetchall()
+        triples += [(r["s"][1:-1], r["p"][1:-1], r["o"][1:-1]) for r in rel_rows]
     return elements(conn, triples, base, [d[1:-1] for d in doc_nodes])
 
 

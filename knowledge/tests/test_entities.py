@@ -157,3 +157,27 @@ async def test_gc_removes_orphans(conn, settings, models):
     assert await pipeline.run_one(conn, settings, models)
     conn.commit()
     assert people(conn) == ["Sam Lee"]  # the owner is kept even with no mentions
+
+
+async def test_owner_on_graph_overview(conn, settings, models):
+    import psycopg.rows
+    from psycopg_pool import ConnectionPool
+    from starlette.testclient import TestClient
+
+    from wakari.web.app import create_app
+
+    settings.owner_name = "Sam Lee"
+    await ingest(conn, settings, models, note("I live in Leeds with Christina."),
+                 {"people": [P("Christina")], "places": [P("Leeds")],
+                  "relations": [{"subject": "OWNER", "relation": "spouse", "object": "Christina"},
+                                {"subject": "OWNER", "relation": "lives_in", "object": "Leeds"}]})
+    pool = ConnectionPool(settings.database_url, min_size=1, max_size=2, open=True, kwargs={"row_factory": psycopg.rows.dict_row})
+    with TestClient(create_app(settings, models, pool)) as c:
+        data = c.get("/graph/data").json()
+    pool.close()
+    me = [n["data"] for n in data["nodes"] if n["data"].get("owner")]
+    assert len(me) == 1 and me[0]["label"] == "You · Sam Lee"
+    edges = {(e["data"]["source"], e["data"]["label"], e["data"]["target"]) for e in data["edges"]}
+    assert any(lbl == "by" and t == me[0]["id"] for _, lbl, t in edges)  # the note's author
+    assert any(s == me[0]["id"] and lbl == "spouse" for s, lbl, _ in edges)
+    assert any(s == me[0]["id"] and lbl == "lives in" for s, lbl, _ in edges)
