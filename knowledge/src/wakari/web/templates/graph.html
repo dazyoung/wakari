@@ -1,31 +1,44 @@
 {% extends "base.html" %}
 {% block title %}Graph · {{ site_title }}{% endblock %}
+{% block main_class %}full{% endblock %}
 {% block content %}
-<div class="graph-head">
-  <h1>Graph</h1>
-  <form class="filters" id="graph-form" onsubmit="return false">
-    <select id="topic">
-      <option value="">Recent notes</option>
-      {% for t in topics %}<option value="{{ t.node }}" {% if topic == t.node|string %}selected{% endif %}>Topic: {{ t.label }} ({{ t.docs }})</option>{% endfor %}
-    </select>
-    <input id="find" placeholder="Find a node by name">
-    <button type="button" id="fit">Fit</button>
-    <button type="button" id="reset">Reset</button>
-  </form>
-</div>
-<div class="legend" id="legend"></div>
-<div class="graph-wrap">
+<div class="graph-page" id="graph-page">
   <div id="cy" role="img" aria-label="Knowledge graph"></div>
-  <aside id="panel" class="panel">
-    <p class="meta">Click a node to see it here. Double-click to expand its neighbours.</p>
+
+  <aside id="side" class="side">
+    <button type="button" id="side-toggle" class="side-toggle" title="Hide panel" aria-label="Hide panel">›</button>
+    <div class="side-body">
+      <h1>Graph</h1>
+      <label class="field">Show
+        <select id="topic">
+          <option value="">Recent notes</option>
+          {% for t in topics %}<option value="{{ t.node }}" {% if topic == t.node|string %}selected{% endif %}>Topic: {{ t.label }} ({{ t.docs }})</option>{% endfor %}
+        </select>
+      </label>
+      <label class="field">Find <input id="find" placeholder="A name, place or note"></label>
+      <div class="row">
+        <button type="button" id="fit">Fit</button>
+        <button type="button" id="relayout">Tidy layout</button>
+        <button type="button" id="reset">Reset</button>
+      </div>
+      <div class="field">Types</div>
+      <div class="legend" id="legend"></div>
+      <label class="check"><input type="checkbox" id="labels-toggle"> Always show link labels</label>
+      <p class="meta" id="graph-status"></p>
+      <hr>
+      <div id="panel"><p class="meta">Click a node for details. Double-click to bring in its neighbours.</p></div>
+    </div>
   </aside>
 </div>
-<p class="meta" id="graph-status"></p>
 <noscript><p>The graph view needs JavaScript. The <a href="{{ url('/sparql') }}">SPARQL page</a> shows the same data as tables.</p></noscript>
 
 <script src="{{ url('/static/vendor/cytoscape-3.35.0.min.js') }}"></script>
+<script src="{{ url('/static/vendor/layout-base-2.0.1.js') }}"></script>
+<script src="{{ url('/static/vendor/cose-base-2.2.0.js') }}"></script>
+<script src="{{ url('/static/vendor/cytoscape-fcose-2.2.0.js') }}"></script>
 <script>
 (function () {
+  cytoscape.use(cytoscapeFcose);
   const DATA_URL = {{ url('/graph/data')|tojson }};
   const START = { node: {{ node|tojson }}, topic: {{ topic|tojson }}, query: {{ query|tojson }} };
   const dark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
@@ -46,61 +59,78 @@
   const surface = css.getPropertyValue('--bg').trim() || '#fbfaf8';
   const line = css.getPropertyValue('--line').trim() || '#e4e2dd';
   const shown = Object.fromEntries(KINDS.map(k => [k[0], k[4]]));
+  const colour = kind => { const k = KINDS.find(x => x[0] === kind) || KINDS[7]; return dark ? k[3] : k[2]; };
 
   const legend = document.getElementById('legend');
-  KINDS.forEach(([kind, label, light, darkc]) => {
+  KINDS.forEach(([kind, label]) => {
     const l = document.createElement('label');
     const cb = document.createElement('input');
     cb.type = 'checkbox'; cb.checked = shown[kind];
     cb.addEventListener('change', () => { shown[kind] = cb.checked; applyFilter(); });
-    const sw = document.createElement('span'); sw.className = 'swatch'; sw.style.background = dark ? darkc : light;
+    const sw = document.createElement('span'); sw.className = 'swatch'; sw.style.background = colour(kind);
     l.append(cb, sw, ' ' + label);
     legend.append(l);
   });
 
   const style = [
     { selector: 'node', style: {
-        'background-color': ele => { const k = KINDS.find(x => x[0] === ele.data('kind')) || KINDS[7]; return dark ? k[3] : k[2]; },
+        'background-color': ele => colour(ele.data('kind')),
         'label': 'data(label)', 'color': fg, 'font-size': 11, 'text-valign': 'bottom', 'text-margin-y': 4,
-        'text-wrap': 'ellipsis', 'text-max-width': 140, 'width': 16, 'height': 16,
-        'border-width': 2, 'border-color': surface, 'text-background-color': surface, 'text-background-opacity': 0.7,
-        'text-background-padding': 1 } },
-    { selector: 'node[kind = "doc"]', style: { 'shape': 'round-rectangle', 'width': 18, 'height': 14 } },
-    { selector: 'node[kind = "topic"]', style: { 'shape': 'diamond', 'width': 20, 'height': 20 } },
+        'text-wrap': 'ellipsis', 'text-max-width': 130, 'width': 'mapData(deg, 1, 12, 14, 30)', 'height': 'mapData(deg, 1, 12, 14, 30)',
+        'border-width': 2, 'border-color': surface, 'text-background-color': surface, 'text-background-opacity': 0.75,
+        'text-background-padding': 1, 'min-zoomed-font-size': 7 } },
+    { selector: 'node[kind = "doc"]', style: { 'shape': 'round-rectangle' } },
+    { selector: 'node[kind = "topic"]', style: { 'shape': 'diamond' } },
     { selector: 'node[kind = "attachment"]', style: { 'shape': 'round-tag' } },
+    { selector: 'node[?owner]', style: { 'width': 36, 'height': 36, 'border-color': fg, 'border-width': 3,
+        'font-weight': 'bold', 'font-size': 13, 'z-index': 10 } },
     { selector: 'node:selected', style: { 'border-color': fg, 'border-width': 3 } },
-    { selector: 'node.match', style: { 'border-color': fg, 'border-width': 3, 'width': 22, 'height': 22 } },
+    { selector: 'node.match', style: { 'border-color': fg, 'border-width': 4 } },
+    { selector: 'node.faded', style: { 'opacity': 0.25 } },
     { selector: 'edge', style: {
-        'width': 1.5, 'line-color': line, 'target-arrow-color': line, 'target-arrow-shape': 'triangle',
-        'arrow-scale': 0.7, 'curve-style': 'bezier', 'label': 'data(label)', 'font-size': 9, 'color': muted,
-        'text-rotation': 'autorotate', 'text-opacity': 0 } },
-    { selector: 'edge:selected, edge.near', style: { 'text-opacity': 1, 'line-color': muted, 'target-arrow-color': muted } },
+        'width': 1.2, 'line-color': line, 'target-arrow-color': line, 'target-arrow-shape': 'triangle',
+        'arrow-scale': 0.6, 'curve-style': 'bezier', 'label': 'data(label)', 'font-size': 9, 'color': muted,
+        'text-rotation': 'autorotate', 'text-opacity': 0, 'text-background-color': surface,
+        'text-background-opacity': 0.85, 'text-background-padding': 1 } },
+    { selector: 'edge.rel', style: { 'width': 2, 'line-color': muted, 'target-arrow-color': muted } },
+    { selector: 'edge.near, edge:selected', style: { 'text-opacity': 1, 'line-color': muted, 'target-arrow-color': muted } },
+    { selector: 'edge.faded', style: { 'opacity': 0.15 } },
     { selector: '.hidden', style: { 'display': 'none' } },
   ];
-  const cy = cytoscape({ container: document.getElementById('cy'), style, wheelSensitivity: 0.3, minZoom: 0.1, maxZoom: 4 });
+  const cyEl = document.getElementById('cy');
+  const cy = cytoscape({ container: cyEl, style, wheelSensitivity: 0.3, minZoom: 0.1, maxZoom: 4 });
   const status = document.getElementById('graph-status');
   const panel = document.getElementById('panel');
+  const REL = new Set(['spouse', 'partner', 'parent of', 'child of', 'sibling', 'relative', 'friend', 'colleague', 'knows',
+                       'works for', 'member of', 'studies at', 'lives in', 'lived in', 'born in', 'located in']);
 
-  function layout(fresh, around) {
-    // New nodes start next to the node they were expanded from, so the layout settles locally.
-    if (around) {
-      const p = around.position();
-      cy.nodes().filter(n => n.data('_new')).forEach((n, i) => {
-        n.position({ x: p.x + 60 * Math.cos(i), y: p.y + 60 * Math.sin(i) });
-      });
-    }
-    cy.nodes().forEach(n => n.removeData('_new'));
-    cy.resize();
-    cy.layout({ name: 'cose', animate: false, fit: true, padding: 30, nodeRepulsion: 40000, nodeOverlap: 40, componentSpacing: 120,
-                idealEdgeLength: 140, randomize: !!fresh }).run();
+  // Edge lengths by kind of link: relationships short and tight, note-to-thing links longer.
+  function edgeLength(e) {
+    const l = e.data('label');
+    if (REL.has(l)) return 80;
+    if (l === 'about' || l === 'by') return 140;
+    if (l === 'attachment' || l === 'chunk of') return 60;
+    return 120;
   }
+  function layout(fresh) {
+    cy.resize();
+    const visible = cy.elements(':visible');
+    if (!visible.nodes().length) return;
+    visible.layout({
+      name: 'fcose', quality: 'proof', randomize: !!fresh, animate: !fresh, animationDuration: 500,
+      fit: true, padding: 40, nodeDimensionsIncludeLabels: true, uniformNodeDimensions: false,
+      packComponents: true, nodeRepulsion: () => 9000, idealEdgeLength: edgeLength, edgeElasticity: () => 0.3,
+      nestingFactor: 0.1, gravity: 0.25, gravityRange: 3.8, numIter: 4000, nodeSeparation: 90, tile: true,
+    }).run();
+  }
+  function degrees() { cy.nodes().forEach(n => n.data('deg', Math.max(1, n.degree(false)))); }
   function applyFilter() {
-    cy.nodes().forEach(n => n.toggleClass('hidden', !shown[n.data('kind')]));
+    cy.nodes().forEach(n => n.toggleClass('hidden', !shown[n.data('kind')] && !n.data('owner')));
     updateStatus();
   }
   function updateStatus() {
     const v = cy.nodes(':visible').length;
-    status.textContent = v + ' nodes, ' + cy.edges(':visible').length + ' edges shown' +
+    status.textContent = v + ' nodes, ' + cy.edges(':visible').length + ' links' +
       (cy.nodes().length > v ? ' (' + (cy.nodes().length - v) + ' hidden by type)' : '') + '.';
   }
   async function load(params, replace, around) {
@@ -110,39 +140,59 @@
     if (data.error) { status.textContent = data.error; return; }
     if (replace) cy.elements().remove();
     const fresh = [...data.nodes, ...data.edges].filter(e => cy.getElementById(e.data.id).empty());
-    fresh.forEach(e => { if (!e.data.source) e.data._new = true; });
+    if (around) {
+      const p = around.position();
+      fresh.forEach((e, i) => { if (!e.data.source) e.position = { x: p.x + 40 * Math.cos(i), y: p.y + 40 * Math.sin(i) }; });
+    }
     cy.add(fresh);
+    cy.edges().forEach(e => e.toggleClass('rel', REL.has(e.data('label'))));
+    degrees();
     applyFilter();
-    layout(replace, around);
+    layout(replace);
     if (!data.nodes.length) status.textContent = 'Nothing to show yet.';
     return data;
   }
   function esc(s) { const d = document.createElement('div'); d.textContent = s == null ? '' : s; return d.innerHTML; }
   function showPanel(n) {
     const d = n.data();
-    const k = (KINDS.find(x => x[0] === d.kind) || KINDS[7])[1];
+    const k = d.owner ? 'You' : (KINDS.find(x => x[0] === d.kind) || KINDS[7])[1];
     const links = n.connectedEdges().map(e => {
       const other = e.source().id() === d.id ? e.target() : e.source();
       const dir = e.source().id() === d.id ? '→' : '←';
-      return '<li>' + dir + ' <span class="meta">' + esc(e.data('label')) + '</span> ' + esc(other.data('label')) + '</li>';
+      return '<li>' + dir + ' <span class="meta">' + esc(e.data('label')) + '</span> ' + esc(other.data('full')) + '</li>';
     }).join('');
     panel.innerHTML = '<div class="meta">' + esc(k) + '</div><h3>' + esc(d.full) + '</h3>' +
       (d.page ? '<p><a href="' + esc(d.page) + '">Open page</a></p>' : '') +
-      '<p><button type="button" id="expand">Expand neighbours</button></p>' +
-      '<p class="meta iri">' + esc(d.id) + '</p><ul class="nlinks">' + links + '</ul>';
+      '<p><button type="button" id="expand">Bring in neighbours</button></p>' +
+      '<ul class="nlinks">' + links + '</ul><p class="meta iri">' + esc(d.id) + '</p>';
     document.getElementById('expand').onclick = () => expand(n);
   }
+  function focus(n) {
+    const hood = n.closedNeighborhood();
+    cy.elements().addClass('faded'); hood.removeClass('faded');
+    cy.edges().removeClass('near'); n.connectedEdges().addClass('near');
+  }
+  function unfocus() { cy.elements().removeClass('faded'); cy.edges().removeClass('near'); }
   async function expand(n) {
     await load({ node: n.id() }, false, n);
-    n.select();
-    showPanel(n);
+    n.select(); showPanel(n); focus(n);
   }
-  cy.on('tap', 'node', e => { cy.edges().removeClass('near'); e.target.connectedEdges().addClass('near'); showPanel(e.target); });
+  cy.on('tap', 'node', e => { focus(e.target); showPanel(e.target); });
   cy.on('dbltap', 'node', e => expand(e.target));
-  cy.on('tap', e => { if (e.target === cy) cy.edges().removeClass('near'); });
+  cy.on('tap', e => { if (e.target === cy) unfocus(); });
+  cy.on('mouseover', 'node', e => e.target.connectedEdges().addClass('near'));
+  cy.on('mouseout', 'node', e => { if (!e.target.selected()) e.target.connectedEdges().removeClass('near'); });
+  cy.on('mouseover', 'edge', e => e.target.addClass('near'));
+  cy.on('mouseout', 'edge', e => e.target.removeClass('near'));
+  const labelsToggle = document.getElementById('labels-toggle');
+  function zoomLabels() { cyEl.classList.toggle('show-labels', labelsToggle.checked || cy.zoom() > 1.6);
+    cy.edges().toggleClass('near', labelsToggle.checked || cy.zoom() > 1.6); }
+  cy.on('zoom', zoomLabels);
+  labelsToggle.addEventListener('change', zoomLabels);
 
   document.getElementById('topic').addEventListener('change', e => load(e.target.value ? { topic: e.target.value } : {}, true));
-  document.getElementById('fit').onclick = () => cy.fit(cy.nodes(':visible'), 30);
+  document.getElementById('fit').onclick = () => cy.fit(cy.nodes(':visible'), 40);
+  document.getElementById('relayout').onclick = () => layout(true);
   document.getElementById('reset').onclick = () => { document.getElementById('topic').value = ''; load({}, true); };
   document.getElementById('find').addEventListener('input', e => {
     const q = e.target.value.trim().toLowerCase();
@@ -150,12 +200,23 @@
     if (!q) return;
     const m = cy.nodes().filter(n => (n.data('full') || '').toLowerCase().includes(q));
     m.addClass('match');
-    if (m.length) cy.animate({ fit: { eles: m, padding: 80 } }, { duration: 300 });
+    if (m.length) cy.animate({ fit: { eles: m, padding: 120 } }, { duration: 300 });
   });
+  const side = document.getElementById('side');
+  document.getElementById('side-toggle').onclick = () => {
+    side.classList.toggle('collapsed');
+    const c = side.classList.contains('collapsed');
+    document.getElementById('side-toggle').textContent = c ? '‹' : '›';
+    setTimeout(() => { cy.resize(); cy.fit(cy.nodes(':visible'), 40); }, 220);
+  };
+  window.addEventListener('resize', () => cy.resize());
 
   if (START.query) load({ query: START.query }, true);
   else if (START.node) load({ node: START.node }, true).then(() => { const n = cy.getElementById(START.node); if (n.nonempty()) { n.select(); showPanel(n); } });
-  else load(START.topic ? { topic: START.topic } : {}, true);
+  else load(START.topic ? { topic: START.topic } : {}, true).then(() => {
+    const me = cy.nodes('[?owner]');
+    if (me.nonempty()) showPanel(me[0]);
+  });
 })();
 </script>
 {% endblock %}

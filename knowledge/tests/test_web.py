@@ -94,7 +94,8 @@ def test_bus_page_record_view(web, loaded, conn):
 
 def test_graph_view(web, loaded):
     assert web.get("/wakari/graph").status_code == 200
-    assert web.get("/wakari/static/vendor/cytoscape-3.35.0.min.js").status_code == 200
+    for js in ("cytoscape-3.35.0.min.js", "layout-base-2.0.1.js", "cose-base-2.2.0.js", "cytoscape-fcose-2.2.0.js"):
+        assert web.get(f"/wakari/static/vendor/{js}").status_code == 200
     data = web.get("/wakari/graph/data").json()
     kinds = {n["data"]["kind"] for n in data["nodes"]}
     assert {"doc", "person", "topic", "org"} <= kinds
