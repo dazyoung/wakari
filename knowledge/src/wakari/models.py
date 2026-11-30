@@ -95,6 +95,10 @@ class OllamaChat:
         self.name = f"ollama:{model}"
 
     async def complete(self, system: str, prompt: str, *, json_schema: dict | None = None, max_tokens: int = 4000) -> str:
+        return (await self.complete_with_usage(system, prompt, json_schema=json_schema, max_tokens=max_tokens))[0]
+
+    async def complete_with_usage(self, system: str, prompt: str, *, json_schema: dict | None = None,
+                                  max_tokens: int = 4000) -> tuple[str, dict[str, Any]]:
         body: dict[str, Any] = {
             "model": self.model,
             "stream": False,
@@ -106,7 +110,10 @@ class OllamaChat:
         async with httpx.AsyncClient(timeout=600) as client:
             r = await client.post(f"{self.url}/api/chat", json=body)
             r.raise_for_status()
-            return r.json()["message"]["content"]
+            data = r.json()
+            usage = {"input_tokens": data.get("prompt_eval_count"), "output_tokens": data.get("eval_count"),
+                     "model": self.model}
+            return data["message"]["content"], usage
 
 
 class ClaudeChat:
@@ -120,6 +127,10 @@ class ClaudeChat:
         self.name = f"claude:{model}"
 
     async def complete(self, system: str, prompt: str, *, json_schema: dict | None = None, max_tokens: int = 4000) -> str:
+        return (await self.complete_with_usage(system, prompt, json_schema=json_schema, max_tokens=max_tokens))[0]
+
+    async def complete_with_usage(self, system: str, prompt: str, *, json_schema: dict | None = None,
+                                  max_tokens: int = 4000) -> tuple[str, dict[str, Any]]:
         output_config: dict[str, Any] = {"effort": "low"}
         if json_schema is not None:
             output_config["format"] = {"type": "json_schema", "schema": json_schema}
@@ -134,7 +145,9 @@ class ClaudeChat:
         )
         if resp.stop_reason == "refusal":
             raise RuntimeError("Claude declined this request")
-        return "".join(b.text for b in resp.content if b.type == "text")
+        usage = {"input_tokens": resp.usage.input_tokens, "output_tokens": resp.usage.output_tokens,
+                 "model": resp.model, "stop_reason": resp.stop_reason}
+        return "".join(b.text for b in resp.content if b.type == "text"), usage
 
 
 @dataclass

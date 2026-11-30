@@ -153,3 +153,13 @@ def test_sparql_aggregates(web, loaded):
         "SELECT ?n (COUNT(DISTINCT ?d) AS ?c) WHERE { ?d schema:mentions ?p . ?p schema:name ?n } GROUP BY ?n HAVING (COUNT(?d) > 0) ORDER BY DESC(?c)"})
     rows = {b["n"]["value"]: int(b["c"]["value"]) for b in r.json()["results"]["bindings"]}
     assert rows["Priya Shah"] == 1
+
+
+def test_prompt_chain(web, loaded):
+    r = web.get("/wakari/ask", params={"q": "what about pricing?"})
+    assert "Prompt chain" in r.text
+    for step in ("Question", "Vector search", "Keyword search", "Fusion", "Graph expansion", "Routing", "Prompt", "Response"):
+        assert f"<strong>{step}</strong>" in r.text, step
+    assert "System prompt" in r.text and "You answer questions from the user&#39;s own notes" in r.text
+    assert "Question: what about pricing?" in r.text  # the exact user prompt
+    assert "Usage based pricing [1]." in r.text  # the raw response
