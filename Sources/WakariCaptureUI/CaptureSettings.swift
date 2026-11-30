@@ -26,8 +26,12 @@ public final class CaptureSettings: ObservableObject {
     @Published public var claudeModel: String { didSet { defaults.set(claudeModel, forKey: Keys.claudeModel); markSaved() } }
     @Published public var ollamaURL: String { didSet { defaults.set(ollamaURL, forKey: Keys.ollamaURL); markSaved() } }
     @Published public var ollamaModel: String { didSet { defaults.set(ollamaModel, forKey: Keys.ollamaModel); markSaved() } }
-    /// Kept in the Keychain, not UserDefaults. Falls back to the ANTHROPIC_API_KEY environment variable.
-    @Published public var anthropicAPIKey: String { didSet { Keychain.set(anthropicAPIKey, for: Keys.anthropicKeychainAccount); markSaved() } }
+    /// Whether an Anthropic API key is saved in the Keychain. The key itself is only read when a
+    /// summary is actually requested, so launching the app (or a rebuild) never triggers a Keychain prompt.
+    @Published public private(set) var hasAnthropicAPIKey: Bool
+    private var cachedAnthropicKey: String?
+    /// What's typed in the API key field before pressing Save (not stored).
+    @Published public var anthropicKeyDraft = ""
 
     /// When a setting was last saved. Settings save as soon as they change; the UI shows this.
     @Published public private(set) var lastSavedAt: Date?
@@ -54,7 +58,7 @@ public final class CaptureSettings: ObservableObject {
         claudeModel = defaults.string(forKey: Keys.claudeModel) ?? ClaudeSummarizer.defaultModel
         ollamaURL = defaults.string(forKey: Keys.ollamaURL) ?? OllamaSummarizer.defaultURL.absoluteString
         ollamaModel = defaults.string(forKey: Keys.ollamaModel) ?? OllamaSummarizer.defaultModel
-        anthropicAPIKey = Keychain.get(Keys.anthropicKeychainAccount) ?? ""
+        hasAnthropicAPIKey = Keychain.exists(Keys.anthropicKeychainAccount)
 
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         if let override = ProcessInfo.processInfo.environment["WAKARI_MODELS_DIR"], !override.isEmpty {
@@ -65,13 +69,30 @@ public final class CaptureSettings: ObservableObject {
         stagingFolder = support.appendingPathComponent("Wakari/Staging", isDirectory: true)
     }
 
+    /// Saves (or with nil/empty, removes) the Anthropic API key.
+    public func setAnthropicAPIKey(_ key: String?) {
+        let trimmed = key?.trimmingCharacters(in: .whitespacesAndNewlines)
+        Keychain.set(trimmed, for: Keys.anthropicKeychainAccount)
+        cachedAnthropicKey = (trimmed?.isEmpty ?? true) ? nil : trimmed
+        hasAnthropicAPIKey = cachedAnthropicKey != nil
+        markSaved()
+    }
+
+    /// Reads the key from the Keychain once per launch, on first use.
+    private func anthropicKey() -> String? {
+        if let cachedAnthropicKey { return cachedAnthropicKey }
+        guard hasAnthropicAPIKey, let key = Keychain.get(Keys.anthropicKeychainAccount), !key.isEmpty else { return nil }
+        cachedAnthropicKey = key
+        return key
+    }
+
     /// The summarizer for the current settings, or nil when summaries are off.
     public func makeSummarizer() -> Summarizer? {
         switch summaryProvider {
         case .off:
             return nil
         case .claude:
-            let key = anthropicAPIKey.isEmpty ? (ProcessInfo.processInfo.environment["ANTHROPIC_API_KEY"] ?? "") : anthropicAPIKey
+            let key = anthropicKey() ?? ProcessInfo.processInfo.environment["ANTHROPIC_API_KEY"] ?? ""
             return ClaudeSummarizer(apiKey: key, model: claudeModel.isEmpty ? ClaudeSummarizer.defaultModel : claudeModel)
         case .ollama:
             let url = URL(string: ollamaURL) ?? OllamaSummarizer.defaultURL

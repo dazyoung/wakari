@@ -7,37 +7,33 @@ struct SettingsView: View {
     @ObservedObject var settings: CaptureSettings
     @ObservedObject var shortcut: ShortcutSettings
     var onChange: () -> Void
-    var onDone: () -> Void
 
     var body: some View {
         VStack(spacing: 0) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("Settings").font(.system(size: 26, weight: .bold))
+                Spacer()
+                savedIndicator
+            }
+            .padding(.horizontal, 28)
+            .padding(.top, 22)
+            .padding(.bottom, 6)
             form
-            Divider()
-            footer
         }
-        // A grouped Form scrolls, so it has no natural height: give it one or the window collapses to its title bar.
-        .frame(minWidth: 480, idealWidth: 520, minHeight: 420, idealHeight: 640)
     }
 
     /// There is no Save button: every change is stored immediately. Say so, and confirm each save.
-    private var footer: some View {
-        HStack {
-            TimelineView(.periodic(from: .now, by: 0.5)) { ctx in
-                if let saved = settings.lastSavedAt, ctx.date.timeIntervalSince(saved) < 2.5 {
-                    Label("Saved", systemImage: "checkmark.circle.fill")
-                        .foregroundStyle(.green)
-                } else {
-                    Text("Changes are saved automatically.")
-                        .foregroundStyle(.secondary)
-                }
+    private var savedIndicator: some View {
+        TimelineView(.periodic(from: .now, by: 0.5)) { ctx in
+            if let saved = settings.lastSavedAt, ctx.date.timeIntervalSince(saved) < 2.5 {
+                Label("Saved", systemImage: "checkmark.circle.fill")
+                    .foregroundStyle(.green)
+            } else {
+                Text("Changes are saved automatically")
+                    .foregroundStyle(.secondary)
             }
-            .font(.callout)
-            Spacer()
-            Button("Done", action: onDone)
-                .keyboardShortcut(.defaultAction)
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
+        .font(.callout)
     }
 
     private var form: some View {
@@ -79,7 +75,25 @@ struct SettingsView: View {
                 }
                 switch settings.summaryProvider {
                 case .claude:
-                    SecureField("Anthropic API key", text: $settings.anthropicAPIKey, prompt: Text("sk-ant-…"))
+                    LabeledContent("Anthropic API key") {
+                        if settings.hasAnthropicAPIKey && settings.anthropicKeyDraft.isEmpty {
+                            HStack(spacing: 8) {
+                                Label("Saved in your Keychain", systemImage: "checkmark.seal.fill")
+                                    .foregroundStyle(.green)
+                                Button("Remove") { settings.setAnthropicAPIKey(nil) }
+                            }
+                        } else {
+                            HStack(spacing: 8) {
+                                SecureField("", text: $settings.anthropicKeyDraft, prompt: Text("sk-ant-…"))
+                                    .frame(minWidth: 220)
+                                Button("Save") {
+                                    settings.setAnthropicAPIKey(settings.anthropicKeyDraft)
+                                    settings.anthropicKeyDraft = ""
+                                }
+                                .disabled(settings.anthropicKeyDraft.trimmingCharacters(in: .whitespaces).isEmpty)
+                            }
+                        }
+                    }
                     TextField("Model", text: $settings.claudeModel, prompt: Text(ClaudeSummarizer.defaultModel))
                     Text("The transcript and typed notes are sent to Anthropic to write the summary. Audio and attachments are not. The key is stored in your Keychain.")
                         .font(.caption).foregroundStyle(.secondary)

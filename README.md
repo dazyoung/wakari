@@ -75,17 +75,18 @@ flowchart LR
 
 ## Wakari Capture (macOS)
 
-A small menu bar app for dictation.
+A menu bar app for dictation, with a main window for your captures.
 
 - Press **⌃⌥D** anywhere to start talking; press it again to stop. You can change the shortcut in Settings.
 - Your speech is transcribed **on your Mac** with [Whisper](https://github.com/openai/whisper) via [WhisperKit](https://github.com/argmaxinc/WhisperKit) (Core ML / Neural Engine). Audio is never uploaded and never written to disk.
-- A floating panel shows the live transcript beside a **Notes** box and **Attachments**, plus an optional **Topic**.
+- If the Wakari window is closed, a small floating **pill** shows the timer, a live waveform and the last words heard. Click ⤢ (or double-click it) to open the full window.
+- The **Wakari window** has a sidebar with search and your captures grouped by day. The capture screen shows the topic, the live transcript in large type, and **Notes** and **Attachments** cards.
 - Attach files and screenshots as you go: drag them onto the panel, use **File…**, take a **Screenshot** (drag out an area, or press Space for a window), or **Paste** an image or file you copied.
 - When you stop, the session is saved as one Markdown file in your **inbox folder** (default `~/Wakari/Inbox`), with attachments in a folder beside it.
 - A **summary** is then generated and added at the end of the file, using Claude or a local model through Ollama (see Settings).
-- The **History** tab lists previous captures, newest first, with search. Select one to read its transcript, notes, attachments and summary, or to regenerate the summary.
+- Select a capture in the sidebar to read its transcript, notes, attachments and summary, or to regenerate the summary. Settings is at the bottom of the sidebar.
 
-Click the menu bar icon to show or hide the panel. Right-click it for Start/Stop, Show History, Open Inbox Folder, Settings and Quit.
+Click the menu bar icon to open or hide the window. Right-click it for Start/Stop, Open Wakari, Open Inbox Folder, Settings and Quit. While the window is open, Wakari also shows in the Dock and ⌘Tab.
 
 ### Requirements
 
@@ -95,15 +96,20 @@ Click the menu bar icon to show or hide the panel. Right-click it for Start/Stop
 ### Build and run
 
 ```bash
+scripts/setup-signing.sh        # once: creates a local signing identity (see below)
 scripts/build-app.sh            # builds "build/Wakari Capture.app"
 scripts/build-app.sh --install  # also copies it to ~/Applications and launches it
 ```
+
+`scripts/setup-signing.sh` creates a self-signed "Wakari Local Signing" certificate in your login keychain and the build script signs with it. Every build then has the same signature, so macOS remembers Keychain and microphone permission across updates. Without it, builds are ad-hoc signed and each one looks like a new app, so macOS asks again after every update.
+
+`--snapshot <folder>` renders the window's screens and the pill to PNG files and quits, which is handy for checking the UI or updating screenshots.
 
 The first launch downloads the speech model (about 140 MB for the default) to `~/Library/Application Support/Wakari/Models`. After that it works offline. macOS will ask for microphone access the first time you record.
 
 The version lives in `VERSION` ([semantic versioning](https://semver.org)) and is shown at the top right of the panel, in the right-click menu and in the Settings title. Bump it with every change you ship.
 
-The app is ad-hoc signed, so macOS may ask for microphone access again after each rebuild. The first screenshot asks for Screen Recording permission.
+The first screenshot asks for Screen Recording permission.
 
 ### Transcribing a file
 
@@ -117,6 +123,7 @@ The same binary can transcribe an audio file into the inbox without the UI, whic
 
 Transcription always runs on your Mac. Summaries depend on the provider you pick:
 
+- The API key is stored in your Keychain and read only when a summary is requested, never at launch.
 - **Claude** sends the transcript, typed notes, topic and attachment file names (not their contents, and never audio) to the Anthropic API. Default model `claude-opus-5-5`; you can type another in Settings.
 - **Ollama** sends them to an [Ollama](https://ollama.com) server you run, by default `http://localhost:11434` with `llama3.2`, so nothing leaves your machine.
 - **Off** saves captures without summaries. You can still summarize one later from History.

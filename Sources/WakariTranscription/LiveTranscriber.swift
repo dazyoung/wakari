@@ -8,11 +8,14 @@ public struct TranscriptSnapshot: Sendable, Equatable {
     public var pending: String
     /// 0…1 loudness of the most recent audio, for a level meter.
     public var level: Float
+    /// Recent loudness values (oldest first, each 0…1), for a waveform.
+    public var levels: [Float]
 
-    public init(confirmed: String = "", pending: String = "", level: Float = 0) {
+    public init(confirmed: String = "", pending: String = "", level: Float = 0, levels: [Float] = []) {
         self.confirmed = confirmed
         self.pending = pending
         self.level = level
+        self.levels = levels
     }
 
     public var combined: String {

@@ -195,7 +195,8 @@ public final class WhisperKitTranscriber: LiveTranscriber {
     static func snapshot(from state: AudioStreamTranscriber.State) -> TranscriptSnapshot {
         let confirmed = clean(state.confirmedSegments.map(\.text).joined(separator: " "))
         let pending = clean(state.unconfirmedSegments.map(\.text).joined(separator: " "))
-        return TranscriptSnapshot(confirmed: confirmed, pending: pending, level: state.bufferEnergy.last ?? 0)
+        return TranscriptSnapshot(confirmed: confirmed, pending: pending, level: state.bufferEnergy.last ?? 0,
+                                  levels: Array(state.bufferEnergy.suffix(28)))
     }
 
     /// Strip Whisper's special tokens / non-speech markers and collapse whitespace.

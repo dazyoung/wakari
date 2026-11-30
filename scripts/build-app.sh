@@ -21,9 +21,17 @@ VERSION="$(tr -d '[:space:]' < VERSION)"
 /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VERSION" "$APP/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $(git rev-list --count HEAD 2>/dev/null || echo 1)" "$APP/Contents/Info.plist"
 
-# Ad-hoc signature so macOS will show the microphone prompt. Because it's ad-hoc, macOS may ask
-# for microphone access again after each rebuild. A Developer ID signature fixes that later.
-codesign --force --sign - --identifier dev.wakari.capture "$APP"
+# Sign with the local identity from scripts/setup-signing.sh if it exists, so every build has the
+# same signature and macOS remembers Keychain and microphone permission across updates.
+# Otherwise fall back to an ad-hoc signature (macOS then treats each build as a new app).
+IDENTITY="${WAKARI_SIGN_IDENTITY:-Wakari Local Signing}"
+if security find-certificate -c "$IDENTITY" >/dev/null 2>&1; then
+  codesign --force --sign "$IDENTITY" --identifier dev.wakari.capture "$APP"
+  echo "Signed with \"$IDENTITY\""
+else
+  codesign --force --sign - --identifier dev.wakari.capture "$APP"
+  echo "Ad-hoc signed (run scripts/setup-signing.sh once to keep permissions across updates)"
+fi
 
 echo "Built $APP (version $VERSION)"
 

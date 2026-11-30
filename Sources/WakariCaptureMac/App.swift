@@ -25,15 +25,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let shortcut = ShortcutSettings()
     private var combo: HotKey.Combo { shortcut.combo }
     private var statusItem: NSStatusItem!
-    private var panel: NSPanel!
-    private var settingsWindow: NSWindow?
+    private var window: NSWindow!
+    private var pill: NSPanel!
     private var hotKey: HotKey?
     private var cancellables: Set<AnyCancellable> = []
-    private let viewState = CaptureViewState()
+    private lazy var viewState = AppViewState(hotkeyLabel: shortcut.combo.label)
+    private var pillHideTask: Task<Void, Never>?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         setUpStatusItem()
-        setUpPanel()
+        setUpWindow()
+        setUpPill()
 
         shortcut.apply = { [weak self] combo in self?.registerHotKey(combo) ?? false }
         shortcut.suspend = { [weak self] suspended in
@@ -46,11 +48,47 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         model.$phase
             .receive(on: RunLoop.main)
-            .sink { [weak self] phase in self?.updateIcon(phase) }
+            .sink { [weak self] phase in
+                self?.updateIcon(phase)
+                self?.phaseChanged(phase)
+            }
             .store(in: &cancellables)
 
+        if let folder = Snapshot.folder {
+            runSnapshots(into: folder)
+            return
+        }
         model.warmUp()
         model.refreshHistory()
+    }
+
+    private func runSnapshots(into folder: URL) {
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        model.refreshHistory()
+        showWindow(route: .now)
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            Snapshot.write(window.contentView!, to: folder.appendingPathComponent("now.png"))
+            if let first = model.history.first {
+                viewState.route = .entry(first.url)
+                try? await Task.sleep(nanoseconds: 800_000_000)
+                Snapshot.write(window.contentView!, to: folder.appendingPathComponent("entry.png"))
+            }
+            viewState.route = .settings
+            try? await Task.sleep(nanoseconds: 800_000_000)
+            Snapshot.write(window.contentView!, to: folder.appendingPathComponent("settings.png"))
+            window.orderOut(nil)
+            pill.orderFrontRegardless()
+            try? await Task.sleep(nanoseconds: 600_000_000)
+            Snapshot.write(pill.contentView!, to: folder.appendingPathComponent("pill.png"), background: .systemGray)
+            NSApp.terminate(nil)
+        }
+    }
+
+    /// Clicking the Dock icon (shown while the window is open) brings the window back.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        showWindow(route: nil)
+        return true
     }
 
     // MARK: Status item
@@ -79,8 +117,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc private func statusItemClicked(_ sender: NSStatusBarButton) {
         if NSApp.currentEvent?.type == .rightMouseUp {
             showMenu()
+        } else if window.isVisible && NSApp.isActive {
+            window.orderOut(nil)
+            windowDidHide()
         } else {
-            togglePanel()
+            showWindow(route: nil)
         }
     }
 
@@ -93,9 +134,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let toggle = NSMenuItem(title: model.isRecording ? "Stop Dictation" : "Start Dictation", action: #selector(menuToggle), keyEquivalent: "")
         toggle.target = self
         menu.addItem(toggle)
-        let history = NSMenuItem(title: "Show History", action: #selector(showHistory), keyEquivalent: "")
-        history.target = self
-        menu.addItem(history)
+        let open = NSMenuItem(title: "Open Wakari", action: #selector(openWindow), keyEquivalent: "")
+        open.target = self
+        menu.addItem(open)
         let inbox = NSMenuItem(title: "Open Inbox Folder", action: #selector(openInbox), keyEquivalent: "")
         inbox.target = self
         menu.addItem(inbox)
@@ -111,6 +152,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     @objc private func menuToggle() { hotKeyPressed() }
+    @objc private func openWindow() { showWindow(route: nil) }
+    @objc private func openSettings() { showWindow(route: .settings) }
 
     /// Replaces the global shortcut. Returns false if it couldn't be registered.
     private func registerHotKey(_ combo: HotKey.Combo) -> Bool {
@@ -121,91 +164,137 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         return true
     }
 
-    @objc private func showHistory() {
-        viewState.tab = .history
-        showPanel(activate: true)
-    }
-
     @objc private func openInbox() {
         let folder = settings.inboxFolder
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         NSWorkspace.shared.open(folder)
     }
 
-    // MARK: Panel
+    // MARK: Main window
 
-    private func setUpPanel() {
-        panel = NSPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 780, height: 460),
-            styleMask: [.titled, .closable, .resizable, .fullSizeContentView, .nonactivatingPanel],
+    private func setUpWindow() {
+        window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 1000, height: 660),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: true
         )
-        panel.title = "Wakari Capture"
-        panel.titleVisibility = .hidden
-        panel.titlebarAppearsTransparent = true
-        panel.isFloatingPanel = true
-        panel.level = .floating
-        panel.hidesOnDeactivate = false
-        panel.isReleasedWhenClosed = false
-        panel.becomesKeyOnlyIfNeeded = true
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        panel.minSize = NSSize(width: 560, height: 380)
-        panel.delegate = self
-        panel.setFrameAutosaveName("WakariCapturePanel")
+        window.title = "Wakari"
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.isReleasedWhenClosed = false
+        window.minSize = NSSize(width: 780, height: 520)
+        window.delegate = self
+        window.collectionBehavior = [.fullScreenPrimary]
+        // An empty unified toolbar gives the modern tall title bar with the sidebar toggle.
+        let toolbar = NSToolbar(identifier: "WakariMain")
+        toolbar.displayMode = .iconOnly
+        window.toolbar = toolbar
+        window.toolbarStyle = .unified
 
         let shell = CaptureShell(
             appVersion: appVersion,
-            hotkeyLabel: combo.label,
             reveal: { NSWorkspace.shared.activateFileViewerSelecting([$0]) },
             open: { NSWorkspace.shared.open($0) },
-            openSettings: { [weak self] in self?.openSettings() },
             addFiles: { [weak self] in self?.chooseFiles() },
             takeScreenshot: { [weak self] in self?.takeScreenshot() },
-            pasteImage: { [weak self] in self?.pasteFromClipboard() }
+            pasteImage: { [weak self] in self?.pasteFromClipboard() },
+            settingsView: { [unowned self] in
+                AnyView(SettingsView(
+                    settings: self.settings,
+                    shortcut: self.shortcut,
+                    onChange: { [weak self] in self?.model.applySettings() }
+                ))
+            }
         )
-        let view = CaptureView(model: model, shell: shell, state: viewState)
-        panel.contentView = NSHostingView(rootView: view)
-        if !panel.setFrameUsingName("WakariCapturePanel") {
-            positionPanelUnderStatusItem()
-        }
+        window.contentView = NSHostingView(rootView: AppShellView(model: model, state: viewState, shell: shell))
+        window.setFrameAutosaveName("WakariMainWindow")
+        if !window.setFrameUsingName("WakariMainWindow") { window.center() }
     }
 
-    private func positionPanelUnderStatusItem() {
-        guard let buttonWindow = statusItem.button?.window, let screen = buttonWindow.screen ?? NSScreen.main else {
-            panel.center(); return
-        }
-        let anchor = buttonWindow.frame
-        var origin = NSPoint(x: anchor.midX - panel.frame.width / 2, y: anchor.minY - panel.frame.height - 6)
-        origin.x = min(max(origin.x, screen.visibleFrame.minX + 8), screen.visibleFrame.maxX - panel.frame.width - 8)
-        panel.setFrameOrigin(origin)
+    /// Shows the main window. The app gets a Dock icon while the window is open, like any other app.
+    private func showWindow(route: Route?) {
+        if let route { viewState.route = route }
+        hidePill()
+        NSApp.setActivationPolicy(.regular)
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
     }
 
-    private func togglePanel() {
-        if panel.isVisible {
-            panel.orderOut(nil)
-        } else {
-            showPanel(activate: true)
-        }
+    func windowWillClose(_ notification: Notification) {
+        guard (notification.object as? NSWindow) === window else { return }
+        windowDidHide()
     }
 
-    /// `activate: false` shows the panel without taking focus from the app you're in, so the hotkey
-    /// doesn't interrupt what you're doing. Click into Notes to type.
-    private func showPanel(activate: Bool) {
-        if activate {
-            NSApp.activate(ignoringOtherApps: true)
-            panel.makeKeyAndOrderFront(nil)
-        } else {
-            panel.orderFrontRegardless()
-        }
+    private func windowDidHide() {
+        NSApp.setActivationPolicy(.accessory)
+        if model.isRecording { showPill() }
     }
+
+    private var windowIsInFront: Bool { window.isVisible && NSApp.isActive && !window.isMiniaturized }
 
     private func hotKeyPressed() {
-        if model.phase == .idle {
-            viewState.tab = .capture
-            showPanel(activate: false)
+        if windowIsInFront {
+            if model.phase == .idle { viewState.route = .now }
+        } else if model.phase == .idle {
+            showPill()
         }
         model.toggle()
+    }
+
+    // MARK: Compact pill
+
+    private func setUpPill() {
+        pill = NSPanel(
+            contentRect: NSRect(x: 0, y: 0, width: 460, height: 76),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: true
+        )
+        pill.isFloatingPanel = true
+        pill.level = .statusBar
+        pill.backgroundColor = .clear
+        pill.isOpaque = false
+        pill.hasShadow = false // the SwiftUI view draws its own
+        pill.hidesOnDeactivate = false
+        pill.isMovableByWindowBackground = true
+        pill.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+        let view = CompactPillView(model: model, state: viewState) { [weak self] in
+            self?.showWindow(route: .now)
+        }
+        pill.contentView = NSHostingView(rootView: view)
+        pill.setFrameAutosaveName("WakariPill")
+        if !pill.setFrameUsingName("WakariPill"), let screen = NSScreen.main {
+            let f = screen.visibleFrame
+            pill.setFrameOrigin(NSPoint(x: f.midX - pill.frame.width / 2, y: f.maxY - pill.frame.height - 8))
+        }
+    }
+
+    private func showPill() {
+        pillHideTask?.cancel()
+        guard !windowIsInFront else { return }
+        pill.alphaValue = 0
+        pill.orderFrontRegardless()
+        NSAnimationContext.runAnimationGroup { $0.duration = 0.18; pill.animator().alphaValue = 1 }
+    }
+
+    private func hidePill() {
+        pillHideTask?.cancel()
+        guard pill.isVisible else { return }
+        NSAnimationContext.runAnimationGroup({ $0.duration = 0.18; pill.animator().alphaValue = 0 }) { [weak self] in
+            Task { @MainActor in self?.pill.orderOut(nil) }
+        }
+    }
+
+    /// After a capture is saved from the pill, show "Saved" for a moment, then tuck it away.
+    private func phaseChanged(_ phase: CaptureModel.Phase) {
+        guard phase == .idle, pill.isVisible else { return }
+        pillHideTask?.cancel()
+        pillHideTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 1_600_000_000)
+            guard !Task.isCancelled, let self, self.model.phase == .idle else { return }
+            self.hidePill()
+        }
     }
 
     // MARK: Attachments
@@ -223,8 +312,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// Hides the panel, lets you drag out an area (or press Space for a window), then attaches it.
     /// macOS asks for Screen Recording permission the first time.
     private func takeScreenshot() {
-        let wasVisible = panel.isVisible
-        panel.orderOut(nil)
+        let windowWasVisible = window.isVisible
+        let pillWasVisible = pill.isVisible
+        window.orderOut(nil)
+        pill.orderOut(nil)
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyy-MM-dd-HHmmss"
         let file = FileManager.default.temporaryDirectory
@@ -235,7 +326,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         process.terminationHandler = { [weak self] _ in
             Task { @MainActor in
                 guard let self else { return }
-                if wasVisible { self.showPanel(activate: false) }
+                if windowWasVisible { self.window.makeKeyAndOrderFront(nil) }
+                if pillWasVisible { self.pill.orderFrontRegardless() }
                 if FileManager.default.fileExists(atPath: file.path) {
                     self.model.addAttachment(moving: file)
                 }
@@ -244,7 +336,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         do {
             try process.run()
         } catch {
-            if wasVisible { showPanel(activate: false) }
+            if windowWasVisible { window.makeKeyAndOrderFront(nil) }
+            if pillWasVisible { pill.orderFrontRegardless() }
             model.errorMessage = "Couldn't start a screenshot: \(error.localizedDescription)"
         }
     }
@@ -266,27 +359,4 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         model.errorMessage = "The clipboard has no image or file to attach."
     }
 
-    // MARK: Settings
-
-    @objc private func openSettings() {
-        if settingsWindow == nil {
-            let host = NSHostingController(rootView: SettingsView(
-                settings: settings,
-                shortcut: shortcut,
-                onChange: { [weak self] in self?.model.applySettings() },
-                onDone: { [weak self] in self?.settingsWindow?.close() }
-            ))
-            let window = NSWindow(contentViewController: host)
-            window.title = "Wakari Capture Settings · v\(appVersion)"
-            window.styleMask = [.titled, .closable, .resizable]
-            window.setContentSize(NSSize(width: 520, height: 640))
-            window.minSize = NSSize(width: 480, height: 420)
-            window.isReleasedWhenClosed = false
-            settingsWindow = window
-        }
-        NSApp.activate(ignoringOtherApps: true)
-        settingsWindow?.center()
-        settingsWindow?.makeKeyAndOrderFront(nil)
-    }
 }
-
