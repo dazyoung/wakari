@@ -3,7 +3,7 @@
 {% block title %}{{ label }} · {{ site_title }}{% endblock %}
 {% block content %}
 <h1>{{ label }} <span class="kind">{{ kind }}</span></h1>
-<p class="meta">{{ node }}</p>
+<p class="meta">{{ node }} · <a href="{{ url('/graph') }}?node={{ node|urlencode }}">Show in graph</a></p>
 <div class="cols">
   <section>
     <h2>{{ docs|length }} document{{ '' if docs|length == 1 else 's' }}</h2>

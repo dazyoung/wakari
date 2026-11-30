@@ -101,3 +101,14 @@ def test_config_helpers():
     assert normalise_base_path("wakari/") == "/wakari"
     assert normalise_base_path("/") == ""
     assert parse_tokens("a:ABC, b:def\n# c:x") == {"a": "abc", "b": "def"}
+
+
+def test_subject_matching():
+    from wakari.web.busview import clean_pattern, subject_matches
+
+    assert subject_matches("wakari.evt.>", "wakari.evt.capture.capture.created")
+    assert subject_matches("wakari.evt.*.capture.created", "wakari.evt.capture.capture.created")
+    assert not subject_matches("wakari.evt.*.workout.completed", "wakari.evt.capture.capture.created")
+    assert not subject_matches("wakari.evt.>", "wakari.evt")
+    assert subject_matches("wakari.evt.core.document.indexed", "wakari.evt.core.document.indexed")
+    assert clean_pattern("bad subject!") == "wakari.evt.>"

@@ -100,6 +100,8 @@ services:
       WAKARI_WEB_PORT: "8476"
       WAKARI_WEB_BASE_PATH: ${WAKARI_WEB_BASE_PATH:-}
       WAKARI_WEB_TITLE: ${WAKARI_WEB_TITLE:-Wakari}
+      WAKARI_NATS_MONITOR_URL: http://nats:8222
+      WAKARI_BLOB_DIR: /data/blobs
     volumes:
       - ${WAKARI_BLOB_DIR:-blobs}:/data/blobs:ro
     ports:

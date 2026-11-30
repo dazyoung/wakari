@@ -1,0 +1,25 @@
+{% macro busrow(r, view) %}
+<details class="evt">
+  <summary>
+    <span class="seq">{% if view == 'stream' %}#{{ r.seq }}{% else %}pk {{ r.seq }}{% endif %}</span>
+    <span class="t">{{ fmt_date(r.time) }}</span>
+    <code class="subj">{{ r.subject }}</code>
+    <span class="src">{{ r.source or '' }}</span>
+    <span class="txt">{{ (r.text or r.type or '')|truncate(90) }}</span>
+    <span class="st">
+      {% if not r.valid_json %}<span class="pill bad">not JSON</span>
+      {% elif r.stored is defined and not r.stored %}<span class="pill">not stored</span>
+      {% elif r.job_status == 'failed' %}<span class="pill bad">failed</span>
+      {% elif r.job_status %}<span class="pill">{{ r.job_status }}</span>
+      {% elif r.stored %}<span class="pill">stored</span>{% endif %}
+      {% if r.doc_id %}<a href="{{ url('/doc/' ~ r.doc_id) }}">document</a>{% endif %}
+    </span>
+  </summary>
+  <div class="evt-body">
+    <p class="meta">type {{ r.type or '–' }} · id {{ r.id or '–' }} · event time {{ r.event_time or '–' }} · {{ fmt_bytes(r.bytes) }}{% if r.sensitivity %} · {{ r.sensitivity }}{% endif %}</p>
+    {% if r.job_error %}<p class="warn">{{ r.job_error }}</p>{% endif %}
+    <pre>{{ r.payload }}{% if r.truncated %}
+… (truncated){% endif %}</pre>
+  </div>
+</details>
+{% endmacro %}

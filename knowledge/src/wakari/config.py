@@ -44,6 +44,7 @@ class Settings:
     nats_url: str = "nats://127.0.0.1:4222"
     nats_user: str | None = None
     nats_password: str | None = None
+    nats_monitor_url: str | None = None
 
     inbox_dir: Path | None = None
     inbox_poll_seconds: int = 10
@@ -86,6 +87,7 @@ class Settings:
         s.nats_url = _env("WAKARI_NATS_URL", s.nats_url)  # type: ignore[assignment]
         s.nats_user = _env("WAKARI_NATS_USER")
         s.nats_password = _env("WAKARI_NATS_PASSWORD")
+        s.nats_monitor_url = _env("WAKARI_NATS_MONITOR_URL")
         inbox = _env("WAKARI_INBOX_DIR")
         s.inbox_dir = Path(inbox).expanduser() if inbox else None
         s.inbox_poll_seconds = _int("WAKARI_INBOX_POLL_SECONDS", s.inbox_poll_seconds)

@@ -47,3 +47,35 @@ async def test_publish_intake_roundtrip(conn, settings, sample_text):
     info = await js.consumer_info(bus.STREAM, bus.CONSUMER)
     assert info.num_ack_pending == 0
     await nc.close()
+
+
+async def test_bus_monitor_stream_view(conn, settings, models, sample_text):
+    import psycopg.rows
+    from psycopg_pool import ConnectionPool
+    from starlette.testclient import TestClient
+
+    from wakari.web.app import create_app
+
+    settings.nats_url = NATS_URL
+    nc = await bus.connect(settings, "test")
+    js = nc.jetstream()
+    try:
+        await js.delete_stream(bus.STREAM)
+    except Exception:
+        pass
+    await bus.ensure_stream(js)
+    f = settings.inbox_dir / "a.md"
+    f.write_text(sample_text)
+    await bus.publish(js, capture_event(f, settings.inbox_dir, f.read_bytes()))
+    await bus.publish(js, events.fill_defaults({"type": "org.example.fitness.workout.completed.v1", "data": {"text": "5k run"}}, "example-fitness"))
+    await nc.close()
+
+    pool = ConnectionPool(settings.database_url, min_size=1, max_size=2, open=True, kwargs={"row_factory": psycopg.rows.dict_row})
+    with TestClient(create_app(settings, models, pool)) as c:
+        r = c.get("/bus")
+        assert "5k run" in r.text and "Pricing idea" in r.text and "not stored" in r.text
+        r = c.get("/bus", params={"subject": "wakari.evt.example-fitness.>"})
+        assert "5k run" in r.text and "Pricing idea" not in r.text
+        r = c.get("/bus", params={"source": "capture"})
+        assert "Pricing idea" in r.text and "5k run" not in r.text
+    pool.close()

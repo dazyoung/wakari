@@ -14,6 +14,7 @@
   </div>
 </form>
 {% if error %}<p class="error">{{ error }}</p>{% endif %}
+{% if result and result.type != 'ASK' %}<p><a href="{{ url('/graph') }}?query={{ query|urlencode }}">Show these results as a graph →</a></p>{% endif %}
 {% if result %}
   {% if result.type == 'SELECT' %}
     <p class="meta">{{ result.rows|length }} row{{ '' if result.rows|length == 1 else 's' }}{% if result.truncated %} (truncated){% endif %}</p>

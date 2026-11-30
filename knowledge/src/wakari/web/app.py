@@ -26,13 +26,15 @@ from rdflib import BNode, Literal, URIRef
 from rdflib.namespace import DCTERMS, SKOS
 from starlette.applications import Starlette
 from starlette.requests import Request
-from starlette.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, Response
+from starlette.responses import FileResponse, HTMLResponse, StreamingResponse, JSONResponse, PlainTextResponse, Response
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
 from .. import graph as graph_mod
 from .. import models as models_mod
-from .. import rdfstore, retrieve
+from .. import bus as bus_mod
+from .. import rdfstore, retrieve, system
+from . import busview, graphview
 from ..config import Settings
 from ..rdfstore import encode
 from ..vocab import PREFIXES, SCHEMA, SPARQL_PREFIXES, iri, iri_parts, set_iri_base
@@ -98,7 +100,8 @@ def _short(node: Any) -> str:
     return s
 
 
-def create_app(settings: Settings, models: models_mod.Models | None = None, pool: ConnectionPool | None = None) -> Starlette:
+def create_app(settings: Settings, models: models_mod.Models | None = None, pool: ConnectionPool | None = None,
+               nats_client: Any = None) -> Starlette:
     set_iri_base(settings.iri_base)
     base = settings.web_base_path
     models = models or models_mod.build(settings)
@@ -111,6 +114,24 @@ def create_app(settings: Settings, models: models_mod.Models | None = None, pool
             open=False,
             kwargs={"row_factory": psycopg.rows.dict_row, "options": "-c default_transaction_read_only=on -c statement_timeout=30000"},
         )
+
+    # The explorer reads through a read-only pool; usage counters get one small writable connection.
+    counter_pool = ConnectionPool(settings.database_url, min_size=0, max_size=1, open=False,
+                                  kwargs={"autocommit": True, "options": "-c statement_timeout=5000"}) if own_pool else None
+
+    async def track(kind: str) -> None:
+        def run():
+            if counter_pool is not None:
+                with counter_pool.connection() as c:
+                    system.bump(c, kind)
+            else:
+                with pool.connection() as c:
+                    system.bump(c, kind)
+                    c.commit()
+        try:
+            await to_thread.run_sync(run)
+        except Exception as e:  # counters must never break a page
+            log.debug("activity counter failed: %s", e)
 
     env = Environment(loader=FileSystemLoader(HERE / "templates"), autoescape=select_autoescape(["html"]))
 
@@ -138,6 +159,21 @@ def create_app(settings: Settings, models: models_mod.Models | None = None, pool
         return Markup(_md.render(text or ""))
 
     env.globals.update(url=url, node_link=node_link, site_title=settings.web_title, fmt_date=fmt_date, md=render_md)
+
+    def fmt_bytes(n: Any) -> str:
+        if n is None:
+            return ""
+        n = float(n)
+        for unit in ("B", "KB", "MB", "GB", "TB"):
+            if n < 1024 or unit == "TB":
+                return f"{n:.0f} {unit}" if unit == "B" else f"{n:.1f} {unit}"
+            n /= 1024
+        return ""
+
+    def fmt_num(n: Any) -> str:
+        return f"{n:,}" if isinstance(n, int) else str(n if n is not None else "")
+
+    env.globals.update(fmt_bytes=fmt_bytes, fmt_num=fmt_num)
 
     def page(name: str, request: Request, **ctx: Any) -> HTMLResponse:
         return HTMLResponse(env.get_template(name).render(request=request, **ctx))
@@ -241,6 +277,7 @@ def create_app(settings: Settings, models: models_mod.Models | None = None, pool
     # -- handlers ---------------------------------------------------------------------------------
 
     async def home(request: Request):
+        await track("page view")
         counts, recent, topics, people = await db(q_overview)
         return page("home.html", request, counts=counts, recent=recent, topics=topics, people=people,
                     chat=models.chat.name if models.chat else None, embed=models.embedder.name)
@@ -249,6 +286,7 @@ def create_app(settings: Settings, models: models_mod.Models | None = None, pool
         q = request.query_params.get("q", "").strip()
         hits: list[retrieve.Hit] = []
         if q:
+            await track("search")
             def run(conn):
                 import asyncio
                 return asyncio.run(retrieve.search(conn, models.embedder, q, 20))
@@ -260,6 +298,8 @@ def create_app(settings: Settings, models: models_mod.Models | None = None, pool
         result = None
         error = None
         if q:
+            await track("ask")
+
             def run(conn):
                 import asyncio
                 return asyncio.run(retrieve.answer(conn, models, q))
@@ -311,11 +351,12 @@ def create_app(settings: Settings, models: models_mod.Models | None = None, pool
             return d, chunks, [(r.p, r.o, r.g) for r in facts], links, prov, atts
 
         res = await db(run)
+        await track("page view")
         if res is None:
             return page("notfound.html", request, what="document")
         d, chunks, facts, links, prov, atts = res
         return page("doc.html", request, d=d, chunks=chunks, facts=facts, links=links, prov=prov, short=_short,
-                    attachments=atts)
+                    attachments=atts, doc_iri=str(iri("doc", doc_id)))
 
     async def attachment(request: Request):
         def run(conn):
@@ -327,6 +368,7 @@ def create_app(settings: Settings, models: models_mod.Models | None = None, pool
         path = (settings.blob_dir / a["blob_path"]).resolve()
         if settings.blob_dir.resolve() not in path.parents or not path.is_file():
             return page("notfound.html", request, what="attachment")
+        await track("attachment download")
         mediatype = a["mediatype"] or "application/octet-stream"
         inline = mediatype.startswith("image/") or mediatype in {"application/pdf", "text/plain"}
         return FileResponse(path, media_type=mediatype, filename=a["name"],
@@ -396,6 +438,7 @@ def create_app(settings: Settings, models: models_mod.Models | None = None, pool
         result = None
         error = None
         if query.strip():
+            await track("sparql")
             try:
                 result = await db(run_sparql, query)
             except Exception as e:
@@ -406,6 +449,104 @@ def create_app(settings: Settings, models: models_mod.Models | None = None, pool
             return Response(result["json"] if result else "{}", media_type="application/sparql-results+json")
         return page("sparql.html", request, query=query or EXAMPLE_QUERIES["People and how often they're mentioned"],
                     result=result, error=error, examples=EXAMPLE_QUERIES, prefixes=SPARQL_PREFIXES)
+
+    async def system_page(request: Request):
+        await track("page view")
+
+        def run(conn):
+            return {
+                "counts": system.counts(conn),
+                "storage": system.storage(conn),
+                "access": system.access(conn),
+                "activity": system.activity(conn),
+                "queue": system.queue(conn),
+            }
+
+        data = await db(run)
+        data["blobs"] = await to_thread.run_sync(system.blob_store, settings.blob_dir)
+        data["bus"] = await to_thread.run_sync(system.bus, settings.nats_monitor_url)
+        data["models"] = {"embed": models.embedder.name, "chat": models.chat.name if models.chat else None,
+                          "extract": models.extractor.name if models.extractor else None}
+        return page("system.html", request, **data)
+
+    nats_state: dict[str, Any] = {"nc": nats_client, "lock": None}
+
+    async def get_nats():
+        if nats_state["nc"] is not None and nats_state["nc"].is_connected:
+            return nats_state["nc"]
+        if nats_state["lock"] is None:
+            import asyncio
+            nats_state["lock"] = asyncio.Lock()
+        async with nats_state["lock"]:
+            if nats_state["nc"] is None or nats_state["nc"].is_closed:
+                import asyncio
+                nats_state["nc"] = await asyncio.wait_for(bus_mod.connect(settings, "wakari-web"), timeout=5)
+        return nats_state["nc"]
+
+    async def bus_page(request: Request):
+        await track("page view")
+        qp = request.query_params
+        view = "record" if qp.get("view") == "record" else "stream"
+        pattern = busview.clean_pattern(qp.get("subject"))
+        source = qp.get("source", "").strip()[:100]
+        text = qp.get("q", "").strip()[:200]
+        before = int(qp["before"]) if qp.get("before", "").isdigit() else None
+        error = None
+        browse: dict[str, Any] = {"rows": [], "next_before": None}
+        if view == "stream":
+            try:
+                nc = await get_nats()
+                browse = await busview.browse_stream(nc, pattern, source, text, 50, before)
+            except Exception as e:
+                error = f"Event bus unreachable: {type(e).__name__}: {e}"
+        else:
+            browse = await db(busview.browse_record, pattern, source, text, 50, before)
+
+        def extra(conn):
+            busview.annotate(conn, browse["rows"])
+            return busview.recent_stats(conn)
+
+        stats = await db(extra)
+        monitor = await to_thread.run_sync(system.bus, settings.nats_monitor_url)
+        return page("bus.html", request, view=view, pattern=pattern, source=source, text=text, browse=browse,
+                    stats=stats, monitor=monitor, error=error)
+
+    async def bus_live(request: Request):
+        pattern = busview.clean_pattern(request.query_params.get("subject"))
+        if not pattern.startswith("wakari."):
+            pattern = "wakari.evt.>"
+        try:
+            nc = await get_nats()
+        except Exception as e:
+            return PlainTextResponse(f"event bus unreachable: {e}", status_code=503)
+        return StreamingResponse(busview.live(nc, pattern, request), media_type="text/event-stream",
+                                 headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+    async def graph_page(request: Request):
+        await track("page view")
+        topics_list = await db(q_topics)
+        return page("graph.html", request, topics=[t for t in topics_list if t["docs"]],
+                    node=request.query_params.get("node", ""), topic=request.query_params.get("topic", ""),
+                    query=request.query_params.get("query", ""))
+
+    async def graph_data(request: Request):
+        qp = request.query_params
+        node, topic, query = qp.get("node"), qp.get("topic"), qp.get("query")
+        try:
+            if query:
+                def run(conn):
+                    return graphview.from_sparql(conn, run_sparql(conn, query, limit=500), base)
+            elif node:
+                if not node.startswith(("urn:", "http://", "https://")):
+                    return JSONResponse({"error": "node must be an IRI"}, status_code=400)
+                def run(conn):
+                    return graphview.neighbours(conn, node, base)
+            else:
+                def run(conn):
+                    return graphview.overview(conn, base, topic=topic or None)
+            return JSONResponse(await db(run))
+        except Exception as e:
+            return JSONResponse({"error": f"{type(e).__name__}: {e}"}, status_code=400)
 
     async def healthz(request: Request):
         def run(conn):
@@ -421,11 +562,18 @@ def create_app(settings: Settings, models: models_mod.Models | None = None, pool
     async def lifespan(app):
         if own_pool:
             pool.open(wait=False)
+            counter_pool.open(wait=False)
         try:
             yield
         finally:
             if own_pool:
                 pool.close()
+                counter_pool.close()
+            if nats_state["nc"] is not None and nats_client is None:
+                try:
+                    await nats_state["nc"].close()
+                except Exception:
+                    pass
 
     app = Starlette(
         routes=[
@@ -440,6 +588,11 @@ def create_app(settings: Settings, models: models_mod.Models | None = None, pool
             Route("/people", people),
             Route("/entity/{kind}/{id}", entity),
             Route("/sparql", sparql, methods=["GET", "POST"]),
+            Route("/system", system_page),
+            Route("/bus", bus_page),
+            Route("/graph", graph_page),
+            Route("/graph/data", graph_data),
+            Route("/bus/live", bus_live),
             Route("/healthz", healthz),
             Mount("/static", StaticFiles(directory=HERE / "static"), name="static"),
         ],

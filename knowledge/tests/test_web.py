@@ -66,3 +66,48 @@ def test_sparql(web, loaded):
     assert r.status_code == 400
     r = web.post("/wakari/sparql", data={"query": "CONSTRUCT { ?p schema:name ?n } WHERE { ?p schema:name ?n }"})
     assert r.status_code == 200 and "Priya Shah" in r.text
+
+
+def test_system_page(web, loaded, conn):
+    web.get("/wakari/search", params={"q": "pricing"})
+    web.get("/wakari/ask", params={"q": "pricing?"})
+    r = web.get("/wakari/system")
+    assert r.status_code == 200
+    for text in ("Space used", "documents", "quads", "Processing queue", "Database access", "Cache hit ratio",
+                 "Search", "Ask", "Documents indexed", "Not configured"):
+        assert text in r.text, text
+    kinds = {row["kind"]: row["n"] for row in conn.execute("SELECT kind, n FROM activity").fetchall()}
+    assert kinds["search"] >= 1 and kinds["ask"] >= 1
+
+
+def test_bus_page_record_view(web, loaded, conn):
+    conn.execute("INSERT INTO dead_letters (subject, payload, error) VALUES ('wakari.evt.x.y.z', 'garbage', 'envelope: not JSON')")
+    conn.commit()
+    r = web.get("/wakari/bus", params={"view": "record", "subject": "wakari.evt.capture.>"})
+    assert r.status_code == 200
+    assert "wakari.evt.capture.capture.created" in r.text and "Pricing idea" in r.text
+    assert "done" in r.text and f"/wakari/doc/{loaded}" in r.text  # job status and resulting document
+    assert "garbage" in r.text  # dead letters
+    r = web.get("/wakari/bus", params={"view": "record", "source": "/apps/nobody"})
+    assert "No matching events" in r.text
+
+
+def test_graph_view(web, loaded):
+    assert web.get("/wakari/graph").status_code == 200
+    assert web.get("/wakari/static/vendor/cytoscape-3.35.0.min.js").status_code == 200
+    data = web.get("/wakari/graph/data").json()
+    kinds = {n["data"]["kind"] for n in data["nodes"]}
+    assert {"doc", "person", "topic", "org"} <= kinds
+    labels = {e["data"]["label"] for e in data["edges"]}
+    assert {"mentions", "about"} <= labels
+    person = next(n["data"] for n in data["nodes"] if n["data"]["kind"] == "person")
+    assert person["label"] == "Priya Shah" and person["page"].startswith("/wakari/entity/person/")
+    nb = web.get("/wakari/graph/data", params={"node": person["id"]}).json()
+    assert any(n["data"]["kind"] == "doc" for n in nb["nodes"])
+    topic = next(n["data"]["id"] for n in data["nodes"] if n["data"]["kind"] == "topic")
+    by_topic = web.get("/wakari/graph/data", params={"topic": topic}).json()
+    assert any(n["data"]["kind"] == "doc" for n in by_topic["nodes"])
+    q = "SELECT ?doc ?person WHERE { ?doc schema:mentions ?person . ?person a schema:Person }"
+    sp = web.get("/wakari/graph/data", params={"query": q}).json()
+    assert any(e["data"]["label"] == "?person" for e in sp["edges"])
+    assert "error" in web.get("/wakari/graph/data", params={"query": "DELETE WHERE { ?s ?p ?o }"}).json()

@@ -94,6 +94,7 @@ All settings are environment variables (a `_FILE` suffix reads the value from a 
 | `WAKARI_WEB_HOST` / `_PORT` | `127.0.0.1` / `8476` | |
 | `WAKARI_WEB_BASE_PATH` | empty | e.g. `/wakari`. |
 | `WAKARI_IRI_BASE` | `urn:wakari:` | |
+| `WAKARI_NATS_MONITOR_URL` | unset | NATS monitoring endpoint (e.g. `http://127.0.0.1:8222`), shown on the System page. |
 
 ### Models and privacy
 
@@ -130,6 +131,37 @@ the front matter. When a note is ingested:
 - In the graph each file is a `schema:MediaObject` (or `schema:ImageObject`) linked from the note
   with `schema:associatedMedia`; chunks from it carry `prov:wasDerivedFrom` the attachment.
 - The explorer lists attachments on the note's page and serves Wakari's copy.
+
+### System page
+
+`/system` in the explorer shows record counts (items, chunks, embeddings, triples, people, topics,
+attachments, events), space used per table and index plus the attachment store, Postgres access
+statistics (`pg_stat_database`, `pg_stat_user_tables`), the processing queue, the event bus
+(streams and consumer lag, from the NATS monitoring endpoint), and 30 days of activity: items
+indexed, events received, and the explorer's own daily counters for searches, questions, SPARQL
+queries, page views and attachment downloads (table `activity`; counts only, no query text).
+
+### Event bus monitor
+
+`/bus` is a read-only view of the bus: events per minute, hour and day; stream size, consumer lag,
+messages awaiting acknowledgement and redeliveries (from the monitoring endpoint); a live feed
+(server-sent events from a plain NATS subscription, so it never affects consumers); and a browser
+over either the JetStream buffer or the permanent Postgres record, filtered by NATS subject
+pattern, source or payload text. Each event shows its full CloudEvent, whether the core stored it,
+its job status or error, and the document it became. Dead letters are listed too.
+
+The explorer connects to NATS with `WAKARI_NATS_URL` (and `WAKARI_NATS_USER`/`_PASSWORD`). With the
+per-app auth in `deploy/bus/`, give it a user that may subscribe to `wakari.>` and read
+`$JS.API.STREAM.INFO.WAKARI_EVENTS` and `$JS.API.DIRECT.GET.WAKARI_EVENTS.>`.
+
+### Graph view
+
+`/graph` draws the knowledge graph with [Cytoscape.js](https://js.cytoscape.org) (bundled in
+`static/vendor/`, no CDN). Notes, people, topics, organisations, places and attachments are
+coloured by type, with labelled edges. Click a node for its details, double-click to expand its
+neighbours, filter by type or topic, and open any node's page. Note and entity pages link to their
+neighbourhood, and SPARQL results can be drawn as a graph: CONSTRUCT results as triples, SELECT
+results as `?s ?p ?o` rows or as links from each row's first IRI to its other IRIs.
 
 Topics are SKOS concepts. Eight starter topics are seeded (Work, Home, Family, Holidays, Health,
 Finance, Learning, Projects); topics the extractor invents are marked `wk:status "proposed"`.
