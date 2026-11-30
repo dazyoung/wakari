@@ -41,6 +41,10 @@ public protocol LiveTranscriber: AnyObject {
     var language: String? { get }
     var status: TranscriberStatus { get }
 
+    /// Correctly spelled names and terms to prime recognition with (e.g. people from the knowledge
+    /// graph). Takes effect from the next `start()`.
+    var vocabulary: [String] { get set }
+
     /// Called on the main actor whenever `status` changes.
     var onStatusChange: ((TranscriberStatus) -> Void)? { get set }
 

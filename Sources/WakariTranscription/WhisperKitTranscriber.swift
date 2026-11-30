@@ -1,4 +1,5 @@
 import Foundation
+import WakariCore
 import WhisperKit
 
 /// Local, on-device Whisper via WhisperKit (Core ML / Apple Neural Engine). Works on macOS and iOS.
@@ -15,6 +16,7 @@ public final class WhisperKitTranscriber: LiveTranscriber {
         didSet { onStatusChange?(status) }
     }
     public var onStatusChange: ((TranscriberStatus) -> Void)?
+    public var vocabulary: [String] = []
 
     private let modelsFolder: URL
     private var whisperKit: WhisperKit?
@@ -92,6 +94,27 @@ public final class WhisperKitTranscriber: LiveTranscriber {
     private var isEnglishOnly: Bool { modelName.hasSuffix(".en") }
 
     private var decodingOptions: DecodingOptions {
+        var options = baseDecodingOptions
+        options.promptTokens = promptTokens
+        return options
+    }
+
+    /// Whisper is conditioned on "previous text": giving it the names as a short prompt makes it
+    /// spell them that way. Kept short, since long prompts can leak into the transcript.
+    private var promptTokens: [Int]? {
+        guard let tokenizer = whisperKit?.tokenizer else { return nil }
+        let names = vocabulary.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        guard !names.isEmpty else { return nil }
+        let prompt = Self.prompt(for: names)
+        let tokens = tokenizer.encode(text: " " + prompt).filter { $0 < tokenizer.specialTokens.specialTokenBegin }
+        return tokens.isEmpty ? nil : Array(tokens.prefix(120))
+    }
+
+    static func prompt(for names: [String]) -> String {
+        names.prefix(30).joined(separator: ", ") + "."
+    }
+
+    private var baseDecodingOptions: DecodingOptions {
         DecodingOptions(
             verbose: false,
             task: .transcribe,
@@ -172,7 +195,7 @@ public final class WhisperKitTranscriber: LiveTranscriber {
         wk.audioProcessor.purgeAudioSamples(keepingLast: 0)
         latestState = nil
 
-        return Self.clean((confirmed + tail).map(\.text).joined(separator: " "))
+        return Self.paragraphs(confirmed + tail)
     }
 
     /// Transcribe an audio file in one go (voice memos, tests). Not part of the live protocol.
@@ -180,7 +203,11 @@ public final class WhisperKitTranscriber: LiveTranscriber {
         try await prepare()
         guard let wk = whisperKit else { throw TranscriberError.notReady }
         let results = try await wk.transcribe(audioPath: url.path, decodeOptions: decodingOptions)
-        return Self.clean(results.flatMap(\.segments).map(\.text).joined(separator: " "))
+        let segments = results.flatMap(\.segments)
+        if ProcessInfo.processInfo.environment["WAKARI_DEBUG_SEGMENTS"] != nil {
+            for seg in segments { FileHandle.standardError.write(Data("[\(seg.start)-\(seg.end)] \(seg.text)\n".utf8)) }
+        }
+        return Self.paragraphs(segments)
     }
 
     public func unload() async {
@@ -193,10 +220,21 @@ public final class WhisperKitTranscriber: LiveTranscriber {
     // MARK: - Text helpers
 
     static func snapshot(from state: AudioStreamTranscriber.State) -> TranscriptSnapshot {
-        let confirmed = clean(state.confirmedSegments.map(\.text).joined(separator: " "))
-        let pending = clean(state.unconfirmedSegments.map(\.text).joined(separator: " "))
+        let confirmed = paragraphs(state.confirmedSegments)
+        var pending = clean(state.unconfirmedSegments.map(\.text).joined(separator: " "))
+        // Start the pending text on a new paragraph if it follows a pause.
+        if let last = state.confirmedSegments.last, let next = state.unconfirmedSegments.first,
+           !confirmed.isEmpty, !pending.isEmpty, next.start - last.end >= Paragraphing.pause {
+            pending = "\n\n" + pending
+        }
         return TranscriptSnapshot(confirmed: confirmed, pending: pending, level: state.bufferEnergy.last ?? 0,
                                   levels: Array(state.bufferEnergy.suffix(28)))
+    }
+
+    /// Joins segments into readable paragraphs: a new paragraph after a pause, or once a paragraph
+    /// gets long and a sentence has ended.
+    static func paragraphs(_ segments: [TranscriptionSegment]) -> String {
+        Paragraphing.join(segments.map { Paragraphing.Piece(text: clean($0.text), start: $0.start, end: $0.end) })
     }
 
     /// Strip Whisper's special tokens / non-speech markers and collapse whitespace.
@@ -222,3 +260,4 @@ public enum TranscriberError: LocalizedError {
         }
     }
 }
+

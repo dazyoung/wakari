@@ -60,6 +60,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         model.warmUp()
         model.refreshHistory()
+        model.refreshKnowledge()
+        // Keep topics and names reasonably fresh without polling hard.
+        Timer.scheduledTimer(withTimeInterval: 10 * 60, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.model.refreshKnowledge() }
+        }
     }
 
     private func runSnapshots(into folder: URL) {
@@ -209,6 +214,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             settingsView: { [unowned self] in
                 AnyView(SettingsView(
                     settings: self.settings,
+                    model: self.model,
                     shortcut: self.shortcut,
                     onChange: { [weak self] in self?.model.applySettings() }
                 ))
@@ -223,6 +229,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func showWindow(route: Route?) {
         if let route { viewState.route = route }
         hidePill()
+        model.refreshKnowledge()
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)

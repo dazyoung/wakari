@@ -1,6 +1,7 @@
 import Foundation
 import WakariCaptureUI
 import WakariCore
+import WakariKnowledge
 import WakariTranscription
 
 /// `WakariCapture --transcribe <audio-file> [--topic "…"]`
@@ -21,9 +22,12 @@ enum FileCommand {
             transcriber.onStatusChange = { status in
                 FileHandle.standardError.write(Data("status: \(status)\n".utf8))
             }
+            // Same name priming and correction as live capture, from the cached knowledge lists.
+            let knowledge = KnowledgeCache(file: settings.knowledgeCacheFile).load()
+            transcriber.vocabulary = settings.knowledgeURL.isEmpty ? [] : knowledge.vocabulary()
             do {
                 let started = Date()
-                let text = try await transcriber.transcribeFile(file)
+                let text = knowledge.correctingNames(in: try await transcriber.transcribeFile(file))
                 let capture = Capture(
                     source: .dictation, startedAt: started, endedAt: Date(), topic: topic, transcript: text,
                     notes: "Imported from \(file.lastPathComponent)",

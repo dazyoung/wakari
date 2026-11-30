@@ -85,6 +85,9 @@ A menu bar app for dictation, with a main window for your captures.
 - If the Wakari window is closed, a small floating **pill** shows the timer, a live waveform and the last words heard. Click ⤢ (or double-click it) to open the full window.
 - The **Wakari window** has a sidebar with search and your captures grouped by day. The capture screen shows the topic, the live transcript in large type, and **Notes** and **Attachments** cards.
 - Attach files and screenshots as you go: drag them onto the panel, use **File…**, take a **Screenshot** (drag out an area, or press Space for a window), or **Paste** an image or file you copied.
+- The **topic** field suggests topics already in your knowledge graph as you type (click one to use it); anything else you type becomes a new topic.
+- **Known names**: people from the knowledge graph are given to Whisper as a short prompt, so their names are spelled right first time, and known mis-spellings (aliases) are corrected in the saved transcript.
+- Transcripts are split into **paragraphs** at pauses, subject changes ("Separately…", "Also…") and after a few sentences.
 - When you stop, the session is saved as one Markdown file in your **inbox folder** (default `~/Wakari/Inbox`), with attachments in a folder beside it.
 - A **summary** is then generated and added at the end of the file, using Claude or a local model through Ollama (see Settings).
 - Select a capture in the sidebar to read its transcript, notes, attachments and summary, or to regenerate the summary. Click **Edit** (⌘E) to fix misheard words or names in the title, transcript or notes; Save (⌘S) updates the file and rewrites the summary. Settings is at the bottom of the sidebar.
@@ -140,6 +143,7 @@ Transcription always runs on your Mac. Summaries depend on the provider you pick
 | Language | English | Only used by multilingual models. |
 | Free memory after | 15 minutes idle | Unloads the model; it reloads on the next recording. |
 | Shortcut | ⌃⌥D | Click it in Settings and press a new combination (it needs ⌘, ⌃ or ⌥, or a function key). |
+| Knowledge core | `http://127.0.0.1:8476/knowledge` | Where topic suggestions and known names come from (its read-only `/sparql` endpoint). The last lists are cached, so they keep working offline. Leave empty to turn off. |
 | Summaries | Claude | Claude (Anthropic API key, stored in the Keychain), Ollama (local server and model) or Off. |
 
 Environment overrides: `WAKARI_MODELS_DIR` changes where models are stored, and `ANTHROPIC_API_KEY` is used when no key is saved in Settings. Defaults can be overridden at launch, e.g. `--args -inbox.folder /some/path`.

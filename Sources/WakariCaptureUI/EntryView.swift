@@ -81,6 +81,7 @@ struct EntryView: View {
                     .keyboardShortcut("s", modifiers: .command)
                     .buttonStyle(.borderedProminent)
             }
+            TopicSuggestions(text: $state.editTopic, knowledge: model.knowledge)
             Text("Fix misheard words or names, then Save. The summary is rewritten and the file in your inbox is updated.")
                 .font(.callout)
                 .foregroundStyle(.secondary)

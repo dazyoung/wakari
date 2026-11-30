@@ -5,6 +5,7 @@ import PackageDescription
 //   WakariCore          – pure Swift: capture model, Markdown rendering, inbox writer. Any Apple platform.
 //   WakariTranscription – live speech-to-text behind a small protocol; WhisperKit implementation. macOS + iOS.
 //   WakariSummary       – switchable summary providers (Claude API, Ollama). Any Apple platform.
+//   WakariKnowledge     – read-only client for the knowledge core (topics, people). Any Apple platform.
 //   WakariCaptureUI     – SwiftUI capture panel + view model. Written to compile on iOS/iPadOS too.
 //   WakariCaptureMac    – the macOS menu bar shell: status item, floating panel, global hotkey.
 let package = Package(
@@ -14,6 +15,7 @@ let package = Package(
         .library(name: "WakariCore", targets: ["WakariCore"]),
         .library(name: "WakariTranscription", targets: ["WakariTranscription"]),
         .library(name: "WakariSummary", targets: ["WakariSummary"]),
+        .library(name: "WakariKnowledge", targets: ["WakariKnowledge"]),
         .library(name: "WakariCaptureUI", targets: ["WakariCaptureUI"]),
         .executable(name: "WakariCapture", targets: ["WakariCaptureMac"]),
     ],
@@ -27,13 +29,14 @@ let package = Package(
             .product(name: "WhisperKit", package: "WhisperKit"),
         ]),
         .target(name: "WakariSummary", dependencies: ["WakariCore"]),
-        .target(name: "WakariCaptureUI", dependencies: ["WakariCore", "WakariTranscription", "WakariSummary"]),
+        .target(name: "WakariKnowledge"),
+        .target(name: "WakariCaptureUI", dependencies: ["WakariCore", "WakariTranscription", "WakariSummary", "WakariKnowledge"]),
         .executableTarget(
             name: "WakariCaptureMac",
-            dependencies: ["WakariCore", "WakariTranscription", "WakariSummary", "WakariCaptureUI"],
+            dependencies: ["WakariCore", "WakariTranscription", "WakariSummary", "WakariKnowledge", "WakariCaptureUI"],
             linkerSettings: [.linkedFramework("Carbon")]
         ),
-        .testTarget(name: "WakariCoreTests", dependencies: ["WakariCore", "WakariSummary"]),
+        .testTarget(name: "WakariCoreTests", dependencies: ["WakariCore", "WakariSummary", "WakariKnowledge"]),
     ],
     swiftLanguageModes: [.v5]
 )

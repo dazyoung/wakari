@@ -1,5 +1,6 @@
 import SwiftUI
 import WakariCore
+import WakariKnowledge
 
 #if canImport(AppKit)
 import AppKit
@@ -233,4 +234,46 @@ func dayLabel(for date: Date, now: Date = Date()) -> String {
 func durationLabel(_ seconds: TimeInterval) -> String {
     let s = Int(seconds.rounded())
     return s < 60 ? "\(s)s" : "\(s / 60):\(String(format: "%02d", s % 60))"
+}
+
+/// Topic suggestions from the knowledge graph, shown under a topic field as chips.
+/// Type to filter; click a chip to use that topic. Anything typed that isn't listed becomes a new topic.
+struct TopicSuggestions: View {
+    @Binding var text: String
+    var knowledge: KnowledgeSnapshot
+
+    var body: some View {
+        let typed = text.trimmingCharacters(in: .whitespaces)
+        let isKnown = knowledge.topics.contains { $0.label.caseInsensitiveCompare(typed) == .orderedSame }
+        let suggestions = knowledge.topicSuggestions(for: typed)
+        if !knowledge.topics.isEmpty {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    if !typed.isEmpty {
+                        Label(isKnown ? "Existing topic" : "New topic", systemImage: isKnown ? "checkmark.circle.fill" : "plus.circle")
+                            .font(.caption)
+                            .foregroundStyle(isKnown ? Color.green : Color.secondary)
+                            .padding(.trailing, 4)
+                    }
+                    ForEach(suggestions, id: \.self) { topic in
+                        Button {
+                            text = topic.label
+                        } label: {
+                            HStack(spacing: 4) {
+                                Text(topic.label)
+                                Text("\(topic.count)").foregroundStyle(.tertiary)
+                            }
+                            .font(.system(size: 12, weight: .medium))
+                            .padding(.horizontal, 9).padding(.vertical, 4)
+                            .background(Theme.accent.opacity(0.10), in: Capsule())
+                            .overlay(Capsule().strokeBorder(Theme.accent.opacity(0.2)))
+                        }
+                        .buttonStyle(.plain)
+                        .help("Use the topic “\(topic.label)”")
+                    }
+                }
+            }
+            .animation(.easeOut(duration: 0.15), value: suggestions)
+        }
+    }
 }

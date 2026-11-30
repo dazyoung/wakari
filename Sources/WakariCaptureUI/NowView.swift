@@ -32,11 +32,14 @@ struct NowView: View {
     // MARK: Header
 
     private var header: some View {
-        HStack(alignment: .center, spacing: 14) {
-            TextField("Untitled capture", text: $model.topic)
-                .textFieldStyle(.plain)
-                .font(.system(size: 26, weight: .bold))
-            RecordPill(model: model, hotkeyLabel: state.hotkeyLabel)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .center, spacing: 14) {
+                TextField("Topic", text: $model.topic)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 26, weight: .bold))
+                RecordPill(model: model, hotkeyLabel: state.hotkeyLabel)
+            }
+            TopicSuggestions(text: $model.topic, knowledge: model.knowledge)
         }
     }
 

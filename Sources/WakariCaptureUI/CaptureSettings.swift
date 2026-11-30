@@ -38,7 +38,12 @@ public final class CaptureSettings: ObservableObject {
 
     private func markSaved() { lastSavedAt = Date() }
 
+    /// The knowledge core's web address, for topic suggestions and known names. Empty = off.
+    @Published public var knowledgeURL: String { didSet { defaults.set(knowledgeURL, forKey: Keys.knowledgeURL); markSaved() } }
+
     public let modelsFolder: URL
+    /// Last topics and people fetched from the knowledge core.
+    public let knowledgeCacheFile: URL
     /// Where attachments wait until the capture is saved.
     public let stagingFolder: URL
 
@@ -60,12 +65,15 @@ public final class CaptureSettings: ObservableObject {
         ollamaModel = defaults.string(forKey: Keys.ollamaModel) ?? OllamaSummarizer.defaultModel
         hasAnthropicAPIKey = Keychain.exists(Keys.anthropicKeychainAccount)
 
+        knowledgeURL = defaults.string(forKey: Keys.knowledgeURL) ?? "http://127.0.0.1:8476/knowledge"
+
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         if let override = ProcessInfo.processInfo.environment["WAKARI_MODELS_DIR"], !override.isEmpty {
             modelsFolder = URL(fileURLWithPath: override, isDirectory: true)
         } else {
             modelsFolder = support.appendingPathComponent("Wakari/Models", isDirectory: true)
         }
+        knowledgeCacheFile = support.appendingPathComponent("Wakari/knowledge-cache.json")
         stagingFolder = support.appendingPathComponent("Wakari/Staging", isDirectory: true)
     }
 
@@ -110,5 +118,6 @@ public final class CaptureSettings: ObservableObject {
         static let ollamaURL = "summary.ollama.url"
         static let ollamaModel = "summary.ollama.model"
         static let anthropicKeychainAccount = "anthropic-api-key"
+        static let knowledgeURL = "knowledge.url"
     }
 }

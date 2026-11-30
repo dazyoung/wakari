@@ -1,6 +1,7 @@
 import Combine
 import Foundation
 import WakariCore
+import WakariKnowledge
 import WakariSummary
 import WakariTranscription
 
@@ -35,6 +36,11 @@ public final class CaptureModel: ObservableObject {
     /// Last summary error per capture, shown in the history detail.
     @Published public private(set) var summaryErrors: [URL: String] = [:]
 
+    /// Topics and people from the knowledge core (or the last cached copy).
+    @Published public private(set) var knowledge = KnowledgeSnapshot.empty
+    /// nil when the last refresh worked (or the core is turned off); otherwise why it failed.
+    @Published public private(set) var knowledgeError: String?
+
     public let settings: CaptureSettings
     private var transcriber: LiveTranscriber
     private let device: String
@@ -47,7 +53,29 @@ public final class CaptureModel: ObservableObject {
         self.device = device
         self.captureApp = captureApp
         self.transcriber = Self.makeTranscriber(settings)
+        self.knowledge = KnowledgeCache(file: settings.knowledgeCacheFile).load()
         bindTranscriber()
+    }
+
+    /// Fetch topics and people from the knowledge core. Keeps the cached copy if it's unreachable.
+    public func refreshKnowledge() {
+        let raw = settings.knowledgeURL.trimmingCharacters(in: .whitespaces)
+        guard !raw.isEmpty else { knowledgeError = nil; return }
+        guard let url = URL(string: raw.hasSuffix("/") ? String(raw.dropLast()) : raw) else {
+            knowledgeError = "That isn't a valid address."
+            return
+        }
+        let cache = KnowledgeCache(file: settings.knowledgeCacheFile)
+        Task {
+            do {
+                let snapshot = try await KnowledgeClient(baseURL: url).fetch()
+                knowledge = snapshot
+                knowledgeError = nil
+                cache.save(snapshot)
+            } catch {
+                knowledgeError = "Couldn't reach the knowledge core, using the last saved list."
+            }
+        }
     }
 
     private static func makeTranscriber(_ settings: CaptureSettings) -> LiveTranscriber {
@@ -101,6 +129,7 @@ public final class CaptureModel: ObservableObject {
         lastSaved = nil
         snapshot = TranscriptSnapshot()
         phase = .starting
+        transcriber.vocabulary = settings.knowledgeURL.isEmpty ? [] : knowledge.vocabulary()
         Task { [weak self] in
             guard let self else { return }
             do {
@@ -123,7 +152,7 @@ public final class CaptureModel: ObservableObject {
         Task {
             var transcript = snapshot.combined
             do {
-                transcript = try await transcriber.stop()
+                transcript = knowledge.correctingNames(in: try await transcriber.stop())
             } catch {
                 errorMessage = "Couldn't finish transcribing: \(error.localizedDescription). Saved the live text instead."
             }

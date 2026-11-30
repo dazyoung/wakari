@@ -5,6 +5,7 @@ import WakariSummary
 
 struct SettingsView: View {
     @ObservedObject var settings: CaptureSettings
+    @ObservedObject var model: CaptureModel
     @ObservedObject var shortcut: ShortcutSettings
     var onChange: () -> Void
 
@@ -69,6 +70,23 @@ struct SettingsView: View {
                 Text("Models download once to ~/Library/Application Support/Wakari/Models. Audio never leaves this Mac.")
                     .font(.caption).foregroundStyle(.secondary)
             }
+            Section("Knowledge core") {
+                TextField("Address", text: $settings.knowledgeURL, prompt: Text("http://127.0.0.1:8476/knowledge"))
+                LabeledContent("Status") {
+                    HStack(spacing: 8) {
+                        if settings.knowledgeURL.trimmingCharacters(in: .whitespaces).isEmpty {
+                            Text("Off").foregroundStyle(.secondary)
+                        } else if let error = model.knowledgeError {
+                            Label(error, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                        } else {
+                            Text(knowledgeStatus).foregroundStyle(.secondary)
+                        }
+                        Button("Refresh", action: model.refreshKnowledge)
+                    }
+                }
+                Text("Topic suggestions and the names Whisper is primed with come from here. The last lists are kept, so they still work when the core is offline. Leave the address empty to turn this off.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             Section("Summaries") {
                 Picker("Generate with", selection: $settings.summaryProvider) {
                     ForEach(SummaryProvider.allCases) { Text($0.label).tag($0) }
@@ -116,6 +134,13 @@ struct SettingsView: View {
         .formStyle(.grouped)
         .onChange(of: settings.modelName) { onChange() }
         .onChange(of: settings.language) { onChange() }
+        .onChange(of: settings.knowledgeURL) { model.refreshKnowledge() }
+    }
+
+    private var knowledgeStatus: String {
+        let k = model.knowledge
+        guard let fetched = k.fetchedAt else { return "Not loaded yet" }
+        return "\(k.topics.count) topics, \(k.people.count) people · updated \(fetched.formatted(.relative(presentation: .named)))"
     }
 
     private var languageBinding: Binding<String> {
