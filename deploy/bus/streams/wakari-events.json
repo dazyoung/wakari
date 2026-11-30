@@ -1,0 +1,17 @@
+{
+  "name": "WAKARI_EVENTS",
+  "description": "All Wakari events (CloudEvents 1.0, structured JSON). A 30-day buffer; Postgres is the record.",
+  "subjects": ["wakari.evt.>"],
+  "retention": "limits",
+  "storage": "file",
+  "discard": "old",
+  "num_replicas": 1,
+  "max_age": 2592000000000000,
+  "max_bytes": 5368709120,
+  "max_msg_size": 262144,
+  "max_msgs": -1,
+  "max_msgs_per_subject": -1,
+  "max_consumers": -1,
+  "duplicate_window": 3600000000000,
+  "allow_direct": true
+}
